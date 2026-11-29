@@ -1,0 +1,621 @@
+// The Thor relay reads local position packets, Eden logs, and Odin Controller events.
+// It sends frames to HK Map over loopback.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"log"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	address         = "127.0.0.1:42681"
+	positionAddress = "127.0.0.1:42682"
+	directTimeout   = 500 * time.Millisecond
+	gameHeader      = "0100633007D48000\t155C8506C654FB4DB14CC3AA668D029E\t"
+	prefix          = "HKMAP/2\t" + gameHeader
+	maxCaptureBytes = 1024 * 1024
+	captureChunk    = 384
+)
+
+type position struct {
+	room string
+	x    float32
+	y    float32
+}
+
+func logFields(line, marker string) []string {
+	// Eden can flush several guest debug messages as one log line.
+	index := strings.LastIndex(line, marker)
+	if index < 0 {
+		return nil
+	}
+	payload := line[index+len(marker):]
+	if end := strings.IndexByte(payload, '\n'); end >= 0 {
+		payload = payload[:end]
+	}
+	return strings.Fields(payload)
+}
+
+func validMapName(value string) bool {
+	if len(value) == 0 || len(value) > 48 {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'A' || char > 'Z') && (char < 'a' || char > 'z') &&
+			(char < '0' || char > '9') && char != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func hexWord(value string) (uint32, bool) {
+	if len(value) != 8 {
+		return 0, false
+	}
+	word, err := strconv.ParseUint(value, 16, 32)
+	return uint32(word), err == nil
+}
+
+func parsePosition(line string) (position, bool) {
+	fields := logFields(line, "HKMAP-LIVE/1 ")
+	if len(fields) != 3 || !validMapName(fields[2]) {
+		return position{}, false
+	}
+	x, validX := hexWord(fields[0])
+	y, validY := hexWord(fields[1])
+	if !validX || !validY {
+		return position{}, false
+	}
+	fx := math.Float32frombits(x)
+	fy := math.Float32frombits(y)
+	if !(math.Abs(float64(fx)) <= 10000 && math.Abs(float64(fy)) <= 10000) {
+		return position{}, false
+	}
+	return position{fields[2], fx, fy}, true
+}
+
+type mapSnapshot struct {
+	frame   uint32
+	room    string
+	area    string
+	profile uint32
+	version uint32
+	owned   bool
+	u       string
+	v       string
+}
+
+func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
+	return snapshot.owned && other.owned && snapshot.area == other.area &&
+		snapshot.profile == other.profile && snapshot.version == other.version
+}
+
+func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
+	if len(fields) != 8 || !validMapName(fields[1]) || !validMapName(fields[2]) ||
+		(fields[5] != "0" && fields[5] != "1") {
+		return mapSnapshot{}, false
+	}
+	frame, validFrame := hexWord(fields[0])
+	profile, validProfile := hexWord(fields[3])
+	version, validVersion := hexWord(fields[4])
+	if !validFrame || !validProfile || !validVersion {
+		return mapSnapshot{}, false
+	}
+	snapshot = mapSnapshot{frame: frame, room: fields[2], area: fields[1], profile: profile,
+		version: version, owned: fields[5] == "1", u: "-", v: "-"}
+	if fields[6] == "-" && fields[7] == "-" {
+		return snapshot, true
+	}
+	u, validU := hexWord(fields[6])
+	v, validV := hexWord(fields[7])
+	x, y := math.Float32frombits(u), math.Float32frombits(v)
+	if !snapshot.owned || !validU || !validV || !(x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+		return mapSnapshot{}, false
+	}
+	snapshot.u = strconv.FormatFloat(float64(x), 'f', -1, 32)
+	snapshot.v = strconv.FormatFloat(float64(y), 'f', -1, 32)
+	return snapshot, true
+}
+
+type guestUpdate struct {
+	position      *position
+	snapshot      *mapSnapshot
+	direct        bool
+	image         []byte
+	imageProgress bool
+}
+
+type captureReceiver struct {
+	snapshot mapSnapshot
+	frame    uint32
+	image    []byte
+}
+
+func (receiver *captureReceiver) update(line string) (guestUpdate, bool) {
+	if fields := logFields(line, "HKMAP-CAPTURE/1 "); len(fields) != 0 {
+		snapshot, ok := parseMapSnapshot(fields)
+		previous := receiver.snapshot
+		if snapshot.frame < previous.frame || !snapshot.sameOwnedMap(previous) {
+			receiver.image = nil
+		}
+		receiver.snapshot = snapshot
+		return guestUpdate{snapshot: &snapshot}, ok
+	}
+	if fields := logFields(line, "HKMAP-PNG/1 "); len(fields) != 0 {
+		image := receiver.receivePNG(fields)
+		snapshot := receiver.snapshot
+		return guestUpdate{snapshot: &snapshot, image: image}, image != nil
+	}
+	sample, ok := parsePosition(line)
+	return guestUpdate{position: &sample}, ok
+}
+
+func (receiver *captureReceiver) receivePNG(fields []string) []byte {
+	if len(fields) != 4 || !receiver.snapshot.owned || len(fields[3]) == 0 || len(fields[3]) > 2*captureChunk {
+		return nil
+	}
+	frame, validFrame := hexWord(fields[0])
+	offset, validOffset := hexWord(fields[1])
+	total, validTotal := hexWord(fields[2])
+	if !validFrame || !validOffset || !validTotal ||
+		total < 33 || total > maxCaptureBytes || offset >= total {
+		return nil
+	}
+	chunk, err := hex.DecodeString(fields[3])
+	if err != nil || len(chunk) != min(captureChunk, int(total-offset)) {
+		return nil
+	}
+	if offset == 0 {
+		if frame != receiver.snapshot.frame {
+			return nil
+		}
+		receiver.frame = frame
+		receiver.image = make([]byte, 0, total)
+	}
+	if frame != receiver.frame {
+		return nil
+	}
+	if int(offset) != len(receiver.image) || int(total) != cap(receiver.image) {
+		receiver.image = nil
+		return nil
+	}
+	receiver.image = append(receiver.image, chunk...)
+	if len(receiver.image) != int(total) {
+		return nil
+	}
+	image := receiver.image
+	receiver.image = nil
+	config, err := png.DecodeConfig(bytes.NewReader(image))
+	if err != nil || config.Width > 2048 || config.Height > 2048 || config.Width*config.Height > 2_097_152 {
+		return nil
+	}
+	picture, err := png.Decode(bytes.NewReader(image))
+	if err != nil || !hasVisibleDetails(picture) {
+		return nil
+	}
+	return image
+}
+
+func (receiver *captureReceiver) imageProgress(line string) bool {
+	fields := logFields(line, "HKMAP-PNG/1 ")
+	if len(fields) != 4 || !receiver.snapshot.owned {
+		return false
+	}
+	frame, validFrame := hexWord(fields[0])
+	offset, validOffset := hexWord(fields[1])
+	total, validTotal := hexWord(fields[2])
+	return validFrame && validOffset && validTotal && total >= 33 && total <= maxCaptureBytes &&
+		offset < total && offset%captureChunk == 0 &&
+		math.Abs(float64(frame)-float64(receiver.snapshot.frame)) <= 32
+}
+
+func hasVisibleDetails(picture image.Image) bool {
+	bounds := picture.Bounds()
+	red, green, blue, alpha := picture.At(bounds.Min.X, bounds.Min.Y).RGBA()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, a := picture.At(x, y).RGBA()
+			if a != 0 && (r != red || g != green || b != blue || a != alpha) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
+	listener, err := net.ListenPacket("udp4", positionAddress)
+	if err != nil {
+		log.Printf("Eden position socket: %v", err)
+		return
+	}
+	defer listener.Close()
+	cancelClose := context.AfterFunc(ctx, func() { listener.Close() })
+	defer cancelClose()
+	var buffer [161]byte
+	for {
+		length, _, err := listener.ReadFrom(buffer[:])
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("Eden position socket: %v", err)
+			}
+			return
+		}
+		payload, prefixed := bytes.CutPrefix(buffer[:length], []byte("\nHKMAP-CAPTURE/1 "))
+		if length == len(buffer) || !prefixed {
+			continue
+		}
+		next, ok := parseMapSnapshot(strings.Fields(string(payload)))
+		if !ok {
+			continue
+		}
+		select {
+		case updates <- guestUpdate{snapshot: &next, direct: true}:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func watchGame(ctx context.Context, updates chan<- guestUpdate, done chan<- struct{}) {
+	defer close(done)
+	for ctx.Err() == nil {
+		if err := readLogcat(ctx, updates); err != nil && ctx.Err() == nil {
+			log.Printf("Eden logcat: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func readLogcat(ctx context.Context, updates chan<- guestUpdate) error {
+	started := float64(time.Now().UnixMilli()) / 1000
+	command := exec.CommandContext(ctx, "/system/bin/logcat",
+		"-b", "main", "-T", "1", "-v", "epoch", "YuzuNative:I", "*:S")
+	pipe, err := command.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := command.Start(); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(pipe)
+	var receiver captureReceiver
+	for scanner.Scan() {
+		line := scanner.Text()
+		// -T 1 may first replay one sample from an earlier game session.
+		stamp, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		epoch, err := strconv.ParseFloat(stamp, 64)
+		if err != nil || epoch < started {
+			continue
+		}
+		update, ok := receiver.update(line)
+		if !ok {
+			if !receiver.imageProgress(line) {
+				continue
+			}
+			// Logcat can truncate a PNG record while the game is still sending it.
+			update = guestUpdate{imageProgress: true}
+		}
+		select {
+		case updates <- update:
+		case <-ctx.Done():
+			pipe.Close()
+			return command.Wait()
+		}
+	}
+	pipe.Close()
+	waitError := command.Wait()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return waitError
+}
+
+func watchImageLog(ctx context.Context, path string, images chan<- guestUpdate) {
+	for ctx.Err() == nil {
+		if err := followImageLog(ctx, path, images); err != nil && ctx.Err() == nil {
+			log.Printf("Eden image log: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func followImageLog(ctx context.Context, path string, images chan<- guestUpdate) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	// Android's tail -n 0 can replay the current file. Start after its last byte.
+	start := "+" + strconv.FormatInt(info.Size()+1, 10)
+	command := exec.CommandContext(ctx, "/system/bin/toybox", "tail", "-c", start, "-F", "-s", "0.05", "--", path)
+	pipe, err := command.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := command.Start(); err != nil {
+		return err
+	}
+	var receiver captureReceiver
+	scanner := bufio.NewScanner(pipe)
+	for scanner.Scan() {
+		update, ok := receiver.update(scanner.Text())
+		if !ok || update.image == nil {
+			continue
+		}
+		select {
+		case images <- update:
+		case <-ctx.Done():
+			pipe.Close()
+			return command.Wait()
+		}
+	}
+	pipe.Close()
+	waitError := command.Wait()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return waitError
+}
+
+type buttons struct {
+	l1 bool
+	l3 bool
+}
+
+func controllerPath() string {
+	names, _ := filepath.Glob("/sys/class/input/event*/device/name")
+	for _, file := range names {
+		name, err := os.ReadFile(file)
+		if err == nil && strings.TrimSpace(string(name)) == "Odin Controller" {
+			return filepath.Join("/dev/input", filepath.Base(filepath.Dir(filepath.Dir(file))))
+		}
+	}
+	return ""
+}
+
+func watchController(states chan<- buttons) {
+	for {
+		if path := controllerPath(); path != "" {
+			if err := readController(path, states); err != nil {
+				log.Printf("Controller %s: %v", path, err)
+			}
+			states <- buttons{}
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func readController(path string, states chan<- buttons) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	log.Printf("Reading Odin Controller at %s", path)
+	var event [24]byte // Linux input_event on 64-bit ARM.
+	var state buttons
+	for {
+		if _, err := io.ReadFull(file, event[:]); err != nil {
+			return err
+		}
+		eventType := binary.LittleEndian.Uint16(event[16:18])
+		code := binary.LittleEndian.Uint16(event[18:20])
+		value := binary.LittleEndian.Uint32(event[20:24])
+		if eventType != 1 || value > 1 {
+			continue
+		}
+		switch code {
+		case 310:
+			state.l1 = value == 1
+		case 317:
+			state.l3 = value == 1
+		default:
+			continue
+		}
+		states <- state
+	}
+}
+
+func flag(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+type regionKey struct {
+	area    string
+	version uint32
+}
+
+func sendSnapshot(output io.Writer, session string, mapState mapSnapshot, buttons buttons) error {
+	_, err := fmt.Fprintf(output, "HKMAP/3\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t0\t-\t-\t-\n",
+		gameHeader, mapState.area, mapState.room, mapState.u, mapState.v, flag(buttons.l1), flag(buttons.l3),
+		session, mapState.version, flag(mapState.owned))
+	return err
+}
+
+func sendImage(output io.Writer, session string, key regionKey, image []byte) error {
+	if _, err := fmt.Fprintf(output, "HKMAP/IMAGE\t%s%s\t%s\t%x\t%d\t0\t0\n",
+		gameHeader, session, key.area, key.version, len(image)); err != nil {
+		return err
+	}
+	n, err := output.Write(image)
+	if err == nil && n != len(image) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func main() {
+	log.Print("HK Map relay started")
+	debugRelay := os.Getenv("HK_MAP_RELAY_DEBUG") == "1"
+	controller := make(chan buttons, 16)
+	go watchController(controller)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	updates := make(chan guestUpdate, 1)
+	logReaderDone := make(chan struct{})
+	go watchGame(ctx, updates, logReaderDone)
+	go watchPositions(ctx, updates)
+	var fileImages chan guestUpdate
+	if path := os.Getenv("HK_MAP_EDEN_IMAGE_LOG"); path != "" {
+		fileImages = make(chan guestUpdate, 1)
+		go watchImageLog(ctx, path, fileImages)
+	}
+
+	var sample position
+	var snapshot mapSnapshot
+	var lastSample, lastSnapshot, lastDirect, lastImageProgress, retryAfter time.Time
+	var state buttons
+	var client net.Conn
+	var session string
+	var sent regionKey
+	images := make(map[regionKey][]byte, 3)
+	for {
+		var newImage []byte
+		select {
+		case <-ctx.Done():
+			<-logReaderDone
+			return
+		case state = <-controller:
+			if debugRelay {
+				log.Printf("Controller edge: L1=%t L3=%t", state.l1, state.l3)
+			}
+			// Send the edge immediately using the latest position.
+		case update := <-fileImages:
+			if snapshot.sameOwnedMap(*update.snapshot) {
+				newImage = update.image
+			}
+		case update := <-updates:
+			now := time.Now()
+			if update.direct {
+				lastDirect = now
+				if debugRelay {
+					log.Printf("Direct position %08x %s %s %s", update.snapshot.frame,
+						update.snapshot.room, update.snapshot.u, update.snapshot.v)
+				}
+			}
+			if update.imageProgress {
+				lastImageProgress = now
+				if now.Sub(lastDirect) <= directTimeout {
+					continue
+				}
+			} else if update.position != nil {
+				if update.position.room != sample.room {
+					log.Printf("Entered %s", update.position.room)
+				}
+				sample, lastSample = *update.position, now
+				if now.Sub(lastDirect) <= directTimeout {
+					continue
+				}
+			} else if !update.direct && now.Sub(lastDirect) <= directTimeout {
+				// A buffered log record can have an older position than the socket.
+				if update.image == nil || !snapshot.sameOwnedMap(*update.snapshot) {
+					continue
+				}
+				newImage = update.image
+			} else {
+				next := *update.snapshot
+				if next.frame < snapshot.frame || !next.sameOwnedMap(snapshot) {
+					lastImageProgress = time.Time{}
+				}
+				if session == "" || next.frame < snapshot.frame || next.profile != snapshot.profile {
+					session = fmt.Sprintf("Live_%d_%d", now.UnixNano(), next.profile)
+					clear(images)
+					sent = regionKey{}
+				}
+				snapshot, lastSnapshot = next, now
+				newImage = update.image
+			}
+		}
+		if newImage != nil {
+			key := regionKey{snapshot.area, snapshot.version}
+			for old := range images {
+				if old.area == key.area && old != key {
+					delete(images, old)
+				}
+			}
+			if len(images) >= 3 && images[key] == nil {
+				for old := range images {
+					delete(images, old)
+					break
+				}
+			}
+			images[key] = newImage
+			sent = regionKey{}
+			log.Printf("Received %s map revision %x (%d bytes)", key.area, key.version, len(newImage))
+		}
+		now := time.Now()
+		regional := session != ""
+		if regional {
+			// The room sample can arrive before the regional state on a room transition.
+			// A room-only packet here would reset the app's regional pin and image cache.
+			if (now.Sub(lastDirect) > directTimeout && snapshot.room != sample.room) ||
+				(now.Sub(lastSnapshot) > time.Second && now.Sub(lastImageProgress) > 500*time.Millisecond) {
+				continue
+			}
+		} else if now.Sub(lastSample) > time.Second {
+			continue
+		}
+		if client == nil {
+			if now.Before(retryAfter) {
+				continue
+			}
+			connection, err := net.DialTimeout("tcp4", address, 100*time.Millisecond)
+			if err != nil {
+				retryAfter = now.Add(400 * time.Millisecond)
+				continue
+			}
+			client = connection
+			sent = regionKey{}
+			log.Print("Connected to HK Map")
+		}
+		client.SetWriteDeadline(now.Add(150 * time.Millisecond))
+		var err error
+		if regional {
+			err = sendSnapshot(client, session, snapshot, state)
+			key := regionKey{snapshot.area, snapshot.version}
+			image := images[key]
+			if err == nil && snapshot.owned && key != sent && image != nil {
+				err = sendImage(client, session, key, image)
+				if err == nil {
+					sent = key
+				}
+			}
+		} else {
+			_, err = fmt.Fprintf(client, "%s%s\t%s\t%.5f\t%.5f\t%d\t%d\n",
+				prefix, sample.room, sample.room, sample.x, sample.y, flag(state.l1), flag(state.l3))
+		}
+		if err != nil {
+			client.Close()
+			client = nil
+		}
+	}
+}

@@ -1,0 +1,143 @@
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
+	"testing"
+)
+
+const tramSample = "HKMAP-LIVE/1 41b76422 411687ac Room_Tram"
+
+func TestParsePosition(t *testing.T) {
+	sample, ok := parsePosition("[  7.01] Debug.Emulated <Info> " + tramSample)
+	if !ok || sample.room != "Room_Tram" || sample.x < 22.92 || sample.x > 22.93 ||
+		sample.y < 9.40 || sample.y > 9.41 {
+		t.Fatalf("incorrect sample: %+v, %v", sample, ok)
+	}
+	if sample, ok := parsePosition(tramSample + "HKMAP-LIVE/1 41b76422 411687ac Abyss_03_c"); !ok ||
+		sample.room != "Abyss_03_c" {
+		t.Fatalf("missed latest combined sample: %+v, %v", sample, ok)
+	}
+	if _, ok := parsePosition(tramSample + "\nHKMAP-MAP/1 00000001 0000001d"); !ok {
+		t.Fatal("a following map probe record hid the position")
+	}
+	for _, line := range []string{
+		"HKMAP-LIVE/1 7fc00000 411687ac Room_Tram",
+		"HKMAP-LIVE/1 41b76422 411687ac #invalid",
+		"HKMAP-LIVE/1 41b76422 411687ac",
+	} {
+		if _, ok := parsePosition(line); ok {
+			t.Fatalf("accepted invalid sample %q", line)
+		}
+	}
+}
+
+func TestRejectBlankImage(t *testing.T) {
+	picture := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	if hasVisibleDetails(picture) {
+		t.Fatal("accepted an empty transparent render")
+	}
+	picture.SetNRGBA(8, 8, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	if !hasVisibleDetails(picture) {
+		t.Fatal("rejected visible pixels against a transparent background")
+	}
+}
+
+func TestObserveTruncatedImageTransfer(t *testing.T) {
+	var receiver captureReceiver
+	const owned = "HKMAP-CAPTURE/1 00000d70 Ancient_Basin Room_Tram 00000001 00000051 1 - -"
+	const chunk = "HKMAP-PNG/1 00000d60 00000300 00009b21 0000"
+	receiver.update(owned)
+	if _, ok := receiver.update(chunk); ok || !receiver.imageProgress(chunk) {
+		t.Fatal("a truncated Android log record should report transfer progress only")
+	}
+	if receiver.imageProgress(strings.Replace(chunk, "00000d60", "00000010", 1)) {
+		t.Fatal("an older record should not keep the active map session alive")
+	}
+	receiver.update(strings.Replace(owned, "51 1 ", "51 0 ", 1))
+	if receiver.imageProgress(chunk) {
+		t.Fatal("an unowned map should not accept transfer progress")
+	}
+}
+
+func TestMapCapture(t *testing.T) {
+	const snapshot = "HKMAP-CAPTURE/1 00000020 Ancient_Basin Room_Tram 00000001 00000051 1 3f000000 3e800000"
+	var receiver captureReceiver
+	update, ok := receiver.update(snapshot)
+	if !ok || update.snapshot == nil || update.snapshot.u != "0.5" || update.snapshot.v != "0.25" {
+		t.Fatalf("invalid capture state: %+v", update.snapshot)
+	}
+	if _, ok := receiver.update(strings.Replace(snapshot, "51 1 ", "51 0 ", 1)); ok {
+		t.Fatal("accepted a position from an unowned map")
+	}
+	receiver.update(snapshot)
+	picture := image.NewNRGBA(image.Rect(0, 0, 40, 32))
+	for index := range picture.Pix {
+		picture.Pix[index] = byte((index*index + index/19) % 251)
+	}
+	var pngBytes bytes.Buffer
+	if err := png.Encode(&pngBytes, picture); err != nil {
+		t.Fatal(err)
+	}
+	data := pngBytes.Bytes()
+	chunk := func(frame, offset int, payload []byte) string {
+		return fmt.Sprintf("HKMAP-PNG/1 %08x %08x %08x %s", frame, offset, len(data), hex.EncodeToString(payload))
+	}
+	if len(data) <= captureChunk {
+		t.Fatal("test PNG fits into one chunk")
+	}
+	if _, ok := receiver.update(chunk(0x20, captureChunk, data[captureChunk:min(2*captureChunk, len(data))])); ok {
+		t.Fatal("accepted missing first chunk")
+	}
+	if _, ok := receiver.update(chunk(0x21, 0, data[:captureChunk])); ok {
+		t.Fatal("accepted a different frame")
+	}
+	newRoom := strings.NewReplacer("00000020", "00000028", "Room_Tram", "Abyss_03").Replace(snapshot)
+	for _, replacement := range []string{
+		strings.Replace(newRoom, "Ancient_Basin", "Deepnest", 1),
+		strings.Replace(newRoom, "00000001", "00000002", 1),
+		strings.Replace(newRoom, "00000051", "00000052", 1),
+		strings.Replace(newRoom, "1 3f000000 3e800000", "0 - -", 1),
+		strings.Replace(newRoom, "00000028", "00000001", 1),
+	} {
+		receiver.update(snapshot)
+		receiver.update(chunk(0x20, 0, data[:captureChunk]))
+		if _, ok := receiver.update(replacement); !ok || receiver.image != nil {
+			t.Fatalf("did not discard the pending PNG after %q", replacement)
+		}
+	}
+	receiver.update(snapshot)
+	for offset := 0; offset < len(data); offset += captureChunk {
+		end := min(offset+captureChunk, len(data))
+		update, ok = receiver.update(chunk(0x20, offset, data[offset:end]))
+		if ok != (end == len(data)) {
+			t.Fatalf("reassembly completed at %d, expected %d", end, len(data))
+		}
+		if offset == 0 {
+			receiver.update(newRoom)
+		}
+	}
+	if !bytes.Equal(update.image, data) {
+		t.Fatal("relay altered the PNG")
+	}
+	if update.snapshot == nil || update.snapshot.room != "Abyss_03" || update.snapshot.frame != 0x28 {
+		t.Fatalf("image included old map state: %+v", update.snapshot)
+	}
+	var wire bytes.Buffer
+	if err := sendSnapshot(&wire, "Live_1", *update.snapshot, buttons{l1: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendImage(&wire, "Live_1", regionKey{update.snapshot.area, update.snapshot.version}, data); err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitN(wire.Bytes(), []byte{'\n'}, 3)
+	if len(lines) != 3 || !bytes.Contains(lines[0], []byte("\tAncient_Basin\tAbyss_03\t0.5\t0.25\t1\t0\tLive_1\t51\t1\t0\t-\t-\t-")) ||
+		!bytes.Contains(lines[1], []byte("\tLive_1\tAncient_Basin\t51\t")) || !bytes.Equal(lines[2], data) {
+		t.Fatal("capture sent the wrong state or image framing")
+	}
+}
