@@ -1,5 +1,9 @@
 # HK Map
 
+## Device setup
+
+Follow [agent-setup.md](agent-setup.md) to set up and verify HK Map on an AYN Thor over ADB.
+
 ## Worktree workflow
 
 1. Keep the primary checkout on `main` as the baseline for known-good builds.

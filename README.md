@@ -4,6 +4,13 @@ HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while th
 The native map add-on supports Ancient Basin and Royal Waterways and shows the Knight's live position.
 The separate room-view build shows position and trail dots in the current room.
 
+| Upper display | Lower display |
+| --- | --- |
+| ![Hollow Knight gameplay in Royal Waterways](docs/images/hk-map-upper.png) | ![HK Map pinned in Royal Waterways with the Knight marker near Ancient Basin](docs/images/hk-map-lower.png) |
+
+The screenshots show the Royal Waterways test on an AYN Thor.
+Give [the ADB setup guide](agent-setup.md) to your agent to install the two-screen map.
+
 Read the [product design](docs/product-design.md) for the player experience and design decisions.
 Read the [architecture and run guide](docs/architecture.md) for the data flow, compatibility, and complete native-map setup.
 See the [work explanation](work-explanation.md) for the implementation history and test results.
@@ -64,6 +71,9 @@ At 60 game frames per second, one sample every two frames gives 30 position upda
 In the Thor movement test, the relay received 30 updates per second and the lower display presented 29.7 frames per second.
 
 ## Build
+
+Use the [ADB setup guide](agent-setup.md) for the native map shown above.
+The commands in this section build the room-view variant.
 
 Use JDK 17, Android SDK platform 35 and build tools 35.0.0, Python 3, Clang, LLVM objcopy, and Go.
 Set `ANDROID_SDK_ROOT` and put the JDK and LLVM tools on `PATH`.
