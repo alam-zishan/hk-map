@@ -15,6 +15,9 @@ Read the [product design](docs/product-design.md) for the player experience and 
 Read the [architecture and run guide](docs/architecture.md) for the data flow, compatibility, and complete native-map setup.
 See the [work explanation](work-explanation.md) for the implementation history and test results.
 
+HK Map source code and documentation are available under the [MIT License](LICENSE).
+Hollow Knight game imagery belongs to its rights holders.
+
 ## Controls
 
 | Input | Result |
