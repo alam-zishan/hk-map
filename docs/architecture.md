@@ -1,0 +1,246 @@
+# HK Map architecture and run guide
+
+HK Map 0.3.8 has three runtime components on the AYN Thor.
+A patch inside Hollow Knight reads game state and makes the map image.
+A Go relay carries that data and the Thor's button state.
+A Java Android app draws the image and marker on the lower touchscreen.
+
+The [product design](product-design.md) explains the player experience and the alternatives we considered.
+
+## Data flow
+
+```mermaid
+flowchart LR
+    subgraph Thor["AYN Thor"]
+        subgraph Eden["Stock Eden"]
+            Game["Hollow Knight and HK Map patch"]
+        end
+        Top["Upper display"]
+        Controller["Odin Controller"]
+        Relay["Go relay under Android shell"]
+        App["Java companion"]
+        Bottom["Lower display"]
+        Game -->|"Gameplay"| Top
+        Game -->|"Live state via UDP 42682"| Relay
+        Game -->|"Map PNG via Eden disk log"| Relay
+        Game -->|"Fallback state via logcat"| Relay
+        Controller -->|"L1 and L3"| Relay
+        Relay -->|"State and PNG via TCP 42681"| App
+        App -->|"Android overlay"| Bottom
+    end
+```
+
+Both sockets use `127.0.0.1` on the Thor.
+The workstation uses ADB to install and start the components.
+After setup, the Thor runs the data flow on its own.
+scrcpy is optional and mirrors the displays for inspection.
+
+## 1. Read the game state
+
+Hollow Knight uses Unity.
+Unity's IL2CPP tool compiles the game's managed code into native ARM64 instructions for Switch.
+The patch uses code and object offsets verified for that executable.
+
+Eden loads the game's IPS32 add-on files.
+Each file names a Switch module Build ID and contains byte replacements for that module.
+The **main** patch redirects the start of `HeroController.Update` to a small routine, then executes the original instruction and returns control to the game.
+The **SDK** patch holds the map state and marker projection code.
+The **render module** patch holds the private map renderer.
+Build all three together with `--capture-compass`. [Patch builder](../tools/live/build-patch.py) · [Frame hook](../tools/live/position.S)
+
+Each position sample asks Unity for the Knight's `Transform.position` and the active scene name.
+That gives X and Y in game units for the current room and a name such as `Abyss_03`.
+The patch also reads the active map zone and the save profile, area ownership flag, and `scenesMapped` list revision from the running game.
+Eden loads the patch and carries its output.
+Hollow Knight supplies the room, position, and map state. [State read](../tools/live/capture-state.inc)
+
+## 2. Make the background and place the marker
+
+The game checks for a new capture every eight game frames.
+The cache identity consists of the save profile, supported area, and version of the game's mapped-room list.
+A doorway within the same area can reuse its image.
+An eligible area entry or mapped-room revision can produce a new image.
+A bench visit matters when the game's own map update changes that list.
+The diagnostic bench test verified a sit with zero new rooms.
+The bench case that adds a newly mapped room still needs a live device test. [Bench probe](../work-explanation.md#switch-build-inspection)
+
+For an owned and supported area, the patch copies the area's map objects and calls the game's `GameMap.SetupMap` on that copy.
+That call applies the save's room visibility and pins.
+A private Unity camera draws the copy into a transparent 1920 × 1080 `RenderTexture`.
+The texture is a render target in memory.
+The capture reads the resulting pixels, encodes them as a PNG, and cleans up the temporary camera and objects.
+The private camera frames room art and nearby labels and leaves the upper display on its normal gameplay render path. [Private renderer](../tools/live/capture-region.c) · [Image capture](../tools/live/capture.S)
+
+The marker needs a second calculation because Unity room coordinates are measured in game units.
+The patch uses the current room's sprite bounds and scene rectangle to calculate the compass point on the area map.
+For cases such as the tram interior, the game supplies a door position and room reference.
+The patch saves three camera reference points at image capture and uses them to turn each new compass position into fractions of that exact PNG.
+It flips Y so `(0, 0)` means the upper-left corner.
+For example, `(0.5, 0.25)` is halfway across and a quarter of the way down.
+The patch supplies a marker only when the Wayward Compass is equipped and it can project the position for the current map. [Projection code](../tools/live/project.c)
+
+## 3. Carry positions and images to Android
+
+| Data | Path and timing |
+| --- | --- |
+| Live map state | The patch uses Unity's existing Switch socket service to send a `HKMAP-CAPTURE/1` UDP record to port `42682` every two game frames. |
+| Fallback state | The patch writes to Eden's `YuzuNative` Android log every eight game frames. The relay uses this path when direct updates stop. |
+| Map image | The game logs the PNG in numbered hex chunks. The relay follows Eden's disk log, checks the complete image, and accepts it only for the matching owned area and revision. |
+| Button state | The relay finds the Linux input device named `Odin Controller` and reads L1 and L3. It sends updated button state promptly using the most recent fresh position. |
+| Relay output | A local TCP stream on port `42681` sends live state and occasional image records to the app. |
+
+Direct positions keep marker movement responsive when Eden batches its log messages.
+At 60 game frames per second, a sample every two frames gives 30 position samples per second.
+One Thor test measured 30 position packets per second and 29.73 presented frames per second on the lower display. [Rate measurements](../work-explanation.md#faster-marker-position-updates)
+
+The native TCP frame has tab-separated fields.
+The image header also contains the byte count of the PNG that follows it.
+
+```text
+HKMAP/3      program_id build_id area room u v l1 l3 session revision owned life shade_room shade_u shade_v
+HKMAP/IMAGE  program_id build_id session area revision png_bytes room_count passage_count
+```
+
+`u` and `v` carry the projected position or a pair of dashes.
+The live relay sends zero rooms and passages and leaves the Shade fields empty.
+The demo feed fills those fields for room crop and routing tests.
+The single-patch room view uses `HKMAP/2` records with room-local X and Y, which draw a trail for the current room. [Relay](../tools/live/relay.go) · [Receiver](../src/dev/hkmap/companion/TelemetryServer.java)
+
+## 4. Draw the lower map and handle pinning
+
+The setup app stores a per-title enable switch in Android preferences.
+It selects the first valid secondary display, preferring Android's presentation display list.
+The app measures the actual window and artwork to calculate the fit.
+The tested Thor reported display ID `0` for the upper screen and `4` for the lower screen.
+Android supplies both the display ID and the window size at runtime.
+The 1920 × 1080 capture size is fixed.
+
+A foreground service owns the loopback listener and adds a touchable overlay to the secondary display.
+The window stays out of keyboard and gamepad focus.
+`MapSession` checks the title and Build ID and applies the L1 and L3 button transitions.
+It hides the overlay if the feed stops for 1.5 seconds.
+A new game session clears the pin and cache.
+The relay and app hold up to three area images in memory, with images matched by session, area, and revision.
+
+While the map is visible, the app checks for updates about every 16 milliseconds.
+Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.
+Follow Knight calculates that transform around the current marker on each position update.
+Unpin removes the overlay window and exposes the lower app underneath. [Session](../src/dev/hkmap/companion/MapSession.java) · [Display setup](../src/dev/hkmap/companion/SetupActivity.java) · [Renderer](../src/dev/hkmap/companion/MapService.java)
+
+## Requirements
+
+| Item | Required for the tested setup |
+| --- | --- |
+| Thor | AYN Thor with its lower display enabled, Android 13 or later, USB debugging, and the built-in Odin Controller. |
+| Game | Your own Switch copy of Hollow Knight `1.3.2.9`, Program ID `0100633007D48000`, main Build ID `155C8506C654FB4DB14CC3AA668D029E`. |
+| Emulator | Stock Android Eden `1f6734c` with the native CPU layout used for verification. Its runtime must load the three matching module patches and expose its Eden log to the ADB shell. |
+| Save | An owned map for Ancient Basin or Royal Waterways. Equip Wayward Compass to display the live marker. |
+| Workstation | ADB, JDK 17, Android SDK platform 35 and build tools 35.0.0, Python 3, Clang, `llvm-objcopy`, `llvm-readelf`, and Go 1.21 or later. |
+
+The Program ID identifies the title across updates.
+The Build IDs identify exact Switch executables, separate from Eden's version.
+A new game executable needs revalidated code and object offsets.
+The controller name, L1/L3 input codes `310` and `317`, and loopback ports are fixed.
+The relay discovers the event device number at runtime.
+The Eden package path below is for the tested package.
+The relay accepts the image log path through `HK_MAP_EDEN_IMAGE_LOG`.
+
+## Build and run the native map
+
+### 1. Build on the workstation
+
+Open the root of your copy of the [HK Map repository](https://github.com/alam-zishan/hk-map).
+Set `ANDROID_SDK_ROOT` and put the JDK and LLVM tools on `PATH` first.
+
+```sh
+sh build.sh
+python3 tools/live/build-patch.py --capture-compass
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/hk-map-relay tools/live/relay.go
+```
+
+This produces `build/hk-map-debug.apk`, `build/hk-map-relay`, and three IPS files in `build/capture-compass/HK Map Live/exefs/`.
+The APK uses a local development signing key.
+Keep that key to install future builds over the same app.
+
+### 2. Check the Thor and the game
+
+Connect the Thor, accept its USB debugging prompt, and run the model check.
+Replace `YOUR_SERIAL` with the serial from `adb devices -l`.
+Keep using the same shell for the following commands.
+
+```sh
+adb devices -l
+SERIAL=YOUR_SERIAL
+adb -s "$SERIAL" shell getprop ro.product.model
+adb -s "$SERIAL" shell getprop ro.build.version.release
+```
+
+In the verified Eden build, long-press the Hollow Knight library tile and open **Info** to check the Program ID.
+Check the main executable Build ID in the log from a normal launch.
+Use the IDs in the [requirements](#requirements) to confirm the game before installing the patch.
+
+```sh
+EDEN_FILES=/sdcard/Android/data/dev.eden.eden_emulator/files
+adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
+  grep -Ei 'build.?id|0100633007D48000|155C8506C654FB4DB14CC3AA668D029E'
+```
+
+### 3. Install the APK, relay, and patches
+
+Close Hollow Knight before you copy the patches.
+For an upgrade, back up any previous HK Map files and disable any earlier HK Map variant in Eden.
+Run `adb -s "$SERIAL" shell pidof hk-map-relay` and stop any old relay with `adb -s "$SERIAL" shell kill PID`, using the reported PID.
+Use one matching set of three IPS files.
+
+```sh
+ADDON="$EDEN_FILES/load/0100633007D48000/HK Map Live/exefs"
+adb -s "$SERIAL" install -r build/hk-map-debug.apk
+adb -s "$SERIAL" push build/hk-map-relay /data/local/tmp/hk-map-relay
+adb -s "$SERIAL" shell chmod 755 /data/local/tmp/hk-map-relay
+adb -s "$SERIAL" shell "mkdir -p '$ADDON'"
+adb -s "$SERIAL" push 'build/capture-compass/HK Map Live/exefs/'*.ips "$ADDON/"
+```
+
+### 4. Start the app and the relay
+
+Open **HK Map**, turn on **Enable bottom-screen map**, and select **Open on bottom screen**.
+Grant **Display over other apps** when Android asks, then select **Open on bottom screen** again.
+Check for an existing relay process before starting another.
+Start the relay before loading a save so it can see new image records from the beginning of the game session.
+
+```sh
+if ! adb -s "$SERIAL" shell pidof hk-map-relay; then
+  adb -s "$SERIAL" shell "HK_MAP_EDEN_IMAGE_LOG='$EDEN_FILES/log/eden_log.txt' nohup /data/local/tmp/hk-map-relay </dev/null >/data/local/tmp/hk-map-relay.log 2>&1 &"
+fi
+adb -s "$SERIAL" shell pidof hk-map-relay
+```
+
+Open Hollow Knight in Eden and load a save in a supported area with the map and Wayward Compass.
+Hold L1, click L3, then release L1.
+Walk or jump and verify that the lower marker updates.
+Check Follow Knight, Reset, and L3 unpin.
+Restart the relay after a Thor reboot.
+Start HK Map again if its service has stopped.
+
+## Verify and diagnose
+
+```sh
+go test tools/live/relay.go tools/live/relay_test.go
+adb -s "$SERIAL" shell cat /data/local/tmp/hk-map-relay.log
+```
+
+`sh build.sh` runs the companion tests as part of the APK build.
+The Java tests cover the pin state, viewport controls, and image receiver.
+The Go tests cover position parsing and image assembly.
+Live verification also checks controller input and Eden's behavior across room loads. [Test history](../work-explanation.md)
+
+| Symptom | What to check |
+| --- | --- |
+| The map never opens | Check the enable switch, overlay permission, relay PID, and the relay log for `Reading Odin Controller` and `Connected to HK Map`. |
+| The room trail opens | Check that you installed the three IPS files from the `capture-compass` build. |
+| **Waiting for area map** persists | Check that all three patches are enabled, the relay has the correct image log path, and it started before the game rendered the area. Restart the game after the relay is ready. |
+| **No map for this area** | Check area support and map ownership in the save. |
+| The image appears without a marker | Equip Wayward Compass and move to a room the game can place on the map. |
+
+To remove HK Map from play, close the game and disable **HK Map Live** in Eden's Hollow Knight add-ons.
+Turn off **Enable bottom-screen map** and stop the relay by its PID.

@@ -1,11 +1,12 @@
 # HK Map
 
-HK Map runs a live room view on the AYN Thor's lower screen while Hollow Knight runs in stock Eden on the upper screen.
-The live view shows the Knight's position and trail dots in the current room.
-Version 0.3.0 also accepts regional images and routes from a generated test feed.
-The native map add-on can pin the game's Ancient Basin and Royal Waterways maps.
+HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
+The native map add-on supports Ancient Basin and Royal Waterways and shows the Knight's live position.
+The separate room-view build shows position and trail dots in the current room.
 
-See the [work explanation](work-explanation.md) for the implementation and test results.
+Read the [product design](docs/product-design.md) for the player experience and design decisions.
+Read the [architecture and run guide](docs/architecture.md) for the data flow, compatibility, and complete native-map setup.
+See the [work explanation](work-explanation.md) for the implementation history and test results.
 
 ## Controls
 
