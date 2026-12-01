@@ -1,7 +1,7 @@
 # Set up HK Map over ADB
 
 Use this guide to install the native area map shown in the [README](README.md).
-The setup puts the companion app, a relay, and three Hollow Knight add-on files on the Thor.
+The setup puts the companion app, a relay, and four Hollow Knight add-on files on the Thor.
 Eden continues to run the game on the upper screen.
 Read the [architecture guide](docs/architecture.md) for the data flow and tool versions.
 
@@ -34,10 +34,10 @@ If you need a fresh log, launch the game and exit through Eden before installing
 
 ```sh
 adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
-  grep -Ei '0100633007D48000|155C8506C654FB4DB14CC3AA668D029E|8BB65519BC6399AB432E0BA7CDB16E2B0C16A6D8|80D47EC27D36E0FE5B5643C07D7065131F1215DF'
+  grep -Ei '0100633007D48000|155C8506C654FB4DB14CC3AA668D029E|8BB65519BC6399AB432E0BA7CDB16E2B0C16A6D8|80D47EC27D36E0FE5B5643C07D7065131F1215DF|0923E361F72CAD629BD0149FC54D62255DF7A871'
 ```
 
-The three hexadecimal executable IDs here identify the main game, SDK, and render modules.
+The four executable IDs identify the main game, SDK, render, and runtime loader modules.
 Verify the IDs from this launch before copying the patches.
 Stop the install if the title, build IDs, or tested Eden build cannot be confirmed.
 Report which check failed.
@@ -54,7 +54,7 @@ sh build.sh &&
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/hk-map-relay tools/live/relay.go
 ```
 
-Check for `build/hk-map-debug.apk`, `build/hk-map-relay`, and the three `.ips` files in `build/capture-compass/HK Map Live/exefs/`.
+Check for `build/hk-map-debug.apk`, `build/hk-map-relay`, and the four `.ips` files in `build/capture-compass/HK Map Live/exefs/`.
 Keep the local signing key so future APK builds can update this app in place.
 If the Thor has a copy signed with another key, report the APK install error and keep its existing app and settings.
 
@@ -76,7 +76,7 @@ adb -s "$SERIAL" install -r build/hk-map-debug.apk &&
   adb -s "$SERIAL" shell ls -l "'$ADDON/exefs'"
 ```
 
-Verify there are three matching IPS files and enable **HK Map Live** in Eden's add-ons for Hollow Knight.
+Verify there are four matching IPS files and enable **HK Map Live** in Eden's add-ons for Hollow Knight.
 If this folder has extra files from an earlier install, compare them to the backup before making further changes.
 
 ## 4. Start HK Map and play

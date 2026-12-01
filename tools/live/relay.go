@@ -33,6 +33,8 @@ const (
 	prefix          = "HKMAP/2\t" + gameHeader
 	maxCaptureBytes = 1024 * 1024
 	captureChunk    = 384
+	imageCacheSize  = 5
+	areaZoneLimit   = 256 // This registry is for discovery logs only.
 )
 
 type position struct {
@@ -102,15 +104,18 @@ type mapSnapshot struct {
 	owned   bool
 	u       string
 	v       string
+	zone    uint32
+	root    uint32
+	epoch   uint32
 }
 
 func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
-	return snapshot.owned && other.owned && snapshot.area == other.area &&
-		snapshot.profile == other.profile && snapshot.version == other.version
+	return snapshot.owned && other.owned && snapshot.identity() == other.identity() &&
+		snapshot.profile == other.profile && snapshot.epoch == other.epoch && snapshot.version == other.version
 }
 
 func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
-	if len(fields) != 8 || !validMapName(fields[1]) || !validMapName(fields[2]) ||
+	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
 		(fields[5] != "0" && fields[5] != "1") {
 		return mapSnapshot{}, false
 	}
@@ -122,6 +127,21 @@ func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
 	}
 	snapshot = mapSnapshot{frame: frame, room: fields[2], area: fields[1], profile: profile,
 		version: version, owned: fields[5] == "1", u: "-", v: "-"}
+	if len(fields) >= 10 {
+		zone, validZone := hexWord(fields[8])
+		root, validRoot := hexWord(fields[9])
+		if !validZone || !validRoot || (snapshot.owned && root == 0) {
+			return mapSnapshot{}, false
+		}
+		snapshot.zone, snapshot.root = zone, root
+	}
+	if len(fields) == 11 {
+		epoch, validEpoch := hexWord(fields[10])
+		if !validEpoch {
+			return mapSnapshot{}, false
+		}
+		snapshot.epoch = epoch
+	}
 	if fields[6] == "-" && fields[7] == "-" {
 		return snapshot, true
 	}
@@ -140,6 +160,7 @@ type guestUpdate struct {
 	position      *position
 	snapshot      *mapSnapshot
 	direct        bool
+	requestImage  func(uint32)
 	image         []byte
 	imageProgress bool
 }
@@ -251,9 +272,9 @@ func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
 	defer listener.Close()
 	cancelClose := context.AfterFunc(ctx, func() { listener.Close() })
 	defer cancelClose()
-	var buffer [161]byte
+	var buffer [220]byte
 	for {
-		length, _, err := listener.ReadFrom(buffer[:])
+		length, source, err := listener.ReadFrom(buffer[:])
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("Eden position socket: %v", err)
@@ -269,7 +290,12 @@ func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
 			continue
 		}
 		select {
-		case updates <- guestUpdate{snapshot: &next, direct: true}:
+		case updates <- guestUpdate{snapshot: &next, direct: true, requestImage: func(frame uint32) {
+			var request [8]byte
+			copy(request[:], "HMP1")
+			binary.LittleEndian.PutUint32(request[4:], frame)
+			listener.WriteTo(request[:], source)
+		}}:
 		case <-ctx.Done():
 			return
 		}
@@ -449,9 +475,70 @@ func flag(value bool) int {
 	return 0
 }
 
+type areaIdentity struct {
+	root       uint32
+	legacyName string
+}
+
+type areaZone struct {
+	root uint32
+	zone uint32
+}
+
+func (snapshot mapSnapshot) identity() areaIdentity {
+	if snapshot.root != 0 {
+		return areaIdentity{root: snapshot.root}
+	}
+	return areaIdentity{legacyName: snapshot.area}
+}
+
 type regionKey struct {
-	area    string
-	version uint32
+	area     string
+	version  uint32
+	identity areaIdentity
+}
+
+func (snapshot mapSnapshot) key() regionKey {
+	return regionKey{snapshot.area, snapshot.version, snapshot.identity()}
+}
+
+type cachedImage struct {
+	key regionKey
+	png []byte
+}
+
+// The front is the least recently used area. A bench revision replaces its image.
+type imageCache []cachedImage
+
+func removeImage(cache imageCache, index int) imageCache {
+	copy(cache[index:], cache[index+1:])
+	cache[len(cache)-1] = cachedImage{}
+	return cache[:len(cache)-1]
+}
+
+func (cache *imageCache) get(key regionKey) []byte {
+	for i, entry := range *cache {
+		if entry.key == key {
+			if i != len(*cache)-1 {
+				*cache = append(removeImage(*cache, i), entry)
+			}
+			return entry.png
+		}
+	}
+	return nil
+}
+
+func (cache *imageCache) put(key regionKey, image []byte) {
+	for i, entry := range *cache {
+		if entry.key.identity == key.identity {
+			*cache = removeImage(*cache, i)
+			break
+		}
+	}
+	if len(*cache) == imageCacheSize {
+		*cache = removeImage(*cache, 0)
+	}
+	*cache = append(*cache, cachedImage{key, image})
 }
 
 func sendSnapshot(output io.Writer, session string, mapState mapSnapshot, buttons buttons) error {
@@ -497,7 +584,9 @@ func main() {
 	var client net.Conn
 	var session string
 	var sent regionKey
-	images := make(map[regionKey][]byte, 3)
+	images := make(imageCache, 0, imageCacheSize)
+	areaZones := make(map[areaZone]struct{})
+	var missingSince time.Time
 	for {
 		var newImage []byte
 		select {
@@ -546,29 +635,48 @@ func main() {
 				if next.frame < snapshot.frame || !next.sameOwnedMap(snapshot) {
 					lastImageProgress = time.Time{}
 				}
-				if session == "" || next.frame < snapshot.frame || next.profile != snapshot.profile {
+				if session == "" || next.frame < snapshot.frame || next.profile != snapshot.profile || next.epoch != snapshot.epoch {
 					session = fmt.Sprintf("Live_%d_%d", now.UnixNano(), next.profile)
 					clear(images)
+					images = images[:0]
+					clear(areaZones)
+					missingSince = time.Time{}
 					sent = regionKey{}
+				}
+				if next.root != 0 && len(areaZones) < areaZoneLimit {
+					pair := areaZone{next.root, next.zone}
+					if _, seen := areaZones[pair]; !seen {
+						areaZones[pair] = struct{}{}
+						log.Printf("Registered area=%s root=%#x zone=%d room=%s profile=%d epoch=%d version=%x owned=%t",
+							next.area, next.root, next.zone, next.room, next.profile, next.epoch, next.version, next.owned)
+					}
+				}
+				if next.owned {
+					image := images.get(next.key())
+					if !next.sameOwnedMap(snapshot) || missingSince.IsZero() {
+						if !next.sameOwnedMap(snapshot) {
+							result := "miss"
+							if image != nil {
+								result = "hit"
+							}
+							log.Printf("Map cache %s: %s room=%s revision=%x", result, next.area, next.room, next.version)
+						}
+						missingSince = now
+					} else if image == nil && next.root != 0 && update.requestImage != nil &&
+						now.Sub(missingSince) > 8*time.Second {
+						update.requestImage(next.frame)
+						missingSince = now
+					}
+				} else {
+					missingSince = time.Time{}
 				}
 				snapshot, lastSnapshot = next, now
 				newImage = update.image
 			}
 		}
 		if newImage != nil {
-			key := regionKey{snapshot.area, snapshot.version}
-			for old := range images {
-				if old.area == key.area && old != key {
-					delete(images, old)
-				}
-			}
-			if len(images) >= 3 && images[key] == nil {
-				for old := range images {
-					delete(images, old)
-					break
-				}
-			}
-			images[key] = newImage
+			key := snapshot.key()
+			images.put(key, newImage)
 			sent = regionKey{}
 			log.Printf("Received %s map revision %x (%d bytes)", key.area, key.version, len(newImage))
 		}
@@ -601,8 +709,8 @@ func main() {
 		var err error
 		if regional {
 			err = sendSnapshot(client, session, snapshot, state)
-			key := regionKey{snapshot.area, snapshot.version}
-			image := images[key]
+			key := snapshot.key()
+			image := images.get(key)
 			if err == nil && snapshot.owned && key != sent && image != nil {
 				err = sendImage(client, session, key, image)
 				if err == nil {

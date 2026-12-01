@@ -1,8 +1,8 @@
 // x0 HeroController, w1 capture ID, x2 ASCII room, w3 room length.
 #ifdef HK_MAP_CAPTURE_COMPASS
-#define CAPTURE_STATE_LINK 136
-#define CAPTURE_STATE_FRAME 192
-#define CAPTURE_STATE_ARGS 144
+#define CAPTURE_STATE_LINK 200
+#define CAPTURE_STATE_FRAME 256
+#define CAPTURE_STATE_ARGS 208
 #else
 #define CAPTURE_STATE_LINK 120
 #define CAPTURE_STATE_FRAME 160
@@ -10,14 +10,17 @@
 #endif
 .p2align 2
 capture_state:
+#ifdef HK_MAP_CAPTURE_COMPASS
+    movz x7, #HK_MAP_ACTIVE & 0xffff
+    movk x7, #HK_MAP_ACTIVE >> 16, lsl #16
+    add x7, x4, x7
+    ldp w6, w16, [x7, #HK_MAP_ACTIVE_SLOT]
+#else
     ldr x8, [x0, #0x448] // HeroController.gm
     cbz x8, capture_state_return
     ldr x8, [x8, #0xb8] // GameManager.sm
     cbz x8, capture_state_return
     ldr w8, [x8, #0x1c] // SceneManager.mapZone
-#ifdef HK_MAP_CAPTURE_COMPASS
-    map_region w8, w6
-#else
     cmp w8, #19 // Abyss
     ccmp w8, #29, #4, ne // Lower Tram
 #ifdef HK_MAP_CAPTURE_PROJECT
@@ -33,15 +36,8 @@ capture_state:
     ldr w10, [x8, #0x18] // PlayerData.profileID
     ldr w11, [x9, #0x1c] // List<string>._version
 #ifdef HK_MAP_CAPTURE_COMPASS
-    ldrb w16, [x8, #0xb10] // PlayerData.mapAbyss
-    ldrb w8, [x8, #0xb0a] // PlayerData.mapWaterways
-    cmp w6, #HK_MAP_WATERWAYS
-    csel w16, w8, w16, eq
-    cmp w6, #0
-    csel w16, w16, wzr, ne
     sub sp, sp, #CAPTURE_STATE_FRAME
-    str w6, [sp, #132]
-    str x4, [sp, #176]
+    stp x4, x7, [sp, #184]
 #else
     ldrb w16, [x8, #0xb10] // PlayerData.mapAbyss
 #ifdef HK_MAP_CAPTURE_PROJECT
@@ -62,7 +58,8 @@ capture_state:
     mov x0, x4 // Main module base
 #ifdef HK_MAP_CAPTURE_COMPASS
     mov w2, w6
-    orr x3, x11, x10, lsl #32
+    ldr w3, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
+    orr x3, x11, x3, lsl #32
     orr x3, x3, x6, lsl #56
 #endif
     .word 0xa700005c // Project the native marker from the currently mapped room
@@ -78,15 +75,15 @@ capture_marker_ready:
     adr x13, digits
     mov w14, w1
     bl capture_hexword
-    adr x9, capture_basin_name
 #ifdef HK_MAP_CAPTURE_COMPASS
-    ldr w6, [sp, #132]
-    adr x8, capture_waterways_name
-    cmp w6, #HK_MAP_WATERWAYS
-    csel x9, x8, x9, eq
-    adr x8, capture_unknown_name
-    cmp w6, #0
-    csel x9, x8, x9, eq
+    ldr x7, [sp, #192]
+    ldr w8, [x7, #HK_MAP_ACTIVE_ROOT]
+    adr x9, capture_unknown_name
+    add x7, x7, #HK_MAP_ACTIVE_NAME
+    cmp w8, #0
+    csel x9, x7, x9, ne
+#else
+    adr x9, capture_basin_name
 #endif
     bl capture_copy_string
 capture_copy_room:
@@ -112,8 +109,10 @@ capture_copy_room:
     bl capture_hexword
     lsr x14, x5, #32
     bl capture_hexword
+#ifndef HK_MAP_CAPTURE_COMPASS
     mov w8, #10
     sturb w8, [x12, #-1]
+#endif
     b capture_log_state
 capture_no_marker:
 #endif
@@ -121,13 +120,22 @@ capture_no_marker:
     bl capture_copy_string
 capture_log_state:
 #ifdef HK_MAP_CAPTURE_COMPASS
+    ldr x7, [sp, #192]
+    ldr w14, [x7, #HK_MAP_ACTIVE_ZONE]
+    bl capture_hexword
+    ldr w14, [x7, #HK_MAP_ACTIVE_ROOT]
+    bl capture_hexword
+    ldr w14, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
+    bl capture_hexword
+    mov w8, #10
+    sturb w8, [x12, #-1]
     mov w3, w1 // Unity frame
-    ldr x0, [sp, #176] // main module base
+    ldr x0, [sp, #184] // main module base
     mov x1, sp
     sub x2, x12, x1
-    stp w3, w2, [sp, #184]
+    stp w3, w2, [sp, #240]
     .word 0xa7000084 // Publish the complete snapshot over loopback
-    ldp w8, w1, [sp, #184]
+    ldp w8, w1, [sp, #240]
     tst w8, #7
     b.ne capture_state_done
     mov x0, sp
@@ -154,14 +162,15 @@ capture_copy_done:
     ret
 capture_state_prefix:
     .asciz "\nHKMAP-CAPTURE/1 "
-capture_basin_name:
-    .asciz "Ancient_Basin "
 #ifdef HK_MAP_CAPTURE_COMPASS
-capture_waterways_name:
-    .asciz "Royal_Waterways "
 capture_unknown_name:
     .asciz "Unknown "
-#endif
+capture_no_position:
+    .asciz " - - "
+#else
+capture_basin_name:
+    .asciz "Ancient_Basin "
 capture_no_position:
     .asciz " - -\n"
+#endif
 .p2align 2
