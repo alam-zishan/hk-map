@@ -23,6 +23,7 @@ flowchart LR
         Game -->|"Gameplay"| Top
         Game -->|"Live state via UDP 42682"| Relay
         Game -->|"Map PNG via Eden disk log"| Relay
+        Relay -->|"Recovery request via UDP"| Game
         Game -->|"Fallback state via logcat"| Relay
         Controller -->|"L1 and L3"| Relay
         Relay -->|"State and PNG via TCP 42681"| App
@@ -46,25 +47,30 @@ Each file names a Switch module Build ID and contains byte replacements for that
 The **main** patch redirects the start of `HeroController.Update` to a small routine, then executes the original instruction and returns control to the game.
 The **SDK** patch holds the map state and marker projection code.
 The **render module** patch holds the private map renderer.
-Build all three together with `--capture-compass`. [Patch builder](../tools/live/build-patch.py) · [Frame hook](../tools/live/position.S)
+The **runtime loader** patch holds the area resolver.
+Build all four together with `--capture-compass`. [Patch builder](../tools/live/build-patch.py) · [Frame hook](../tools/live/position.S)
 
 Each position sample asks Unity for the Knight's `Transform.position` and the active scene name.
 That gives X and Y in game units for the current room and a name such as `Abyss_03`.
-The patch also reads the active map zone and the save profile, area ownership flag, and `scenesMapped` list revision from the running game.
-Eden loads the patch and carries its output.
-Hollow Knight supplies the room, position, and map state. [State read](../tools/live/capture-state.inc)
+The patch reads the active map zone, save profile, and version of the game's `scenesMapped` list.
+It reads the Quick Map state machine's transitions and action data to select the map root, area name, and ownership flag.
+For an interior room, it uses the game's stored door zone when available.
+It reads the selected method to find which `GameMap` field that method activates.
+It leaves the Quick Map state machine in its current state. [Resolver](../tools/live/resolve-area.c) · [State read](../tools/live/capture-state.inc)
 
 ## 2. Make the background and place the marker
 
 The game checks for a new capture every eight game frames.
-The cache identity consists of the save profile, supported area, and version of the game's mapped-room list.
-A doorway within the same area can reuse its image.
-An eligible area entry or mapped-room revision can produce a new image.
-A bench visit matters when the game's own map update changes that list.
+The cache key uses the save session, native map root, and version of the game's mapped-room list.
+The game keeps five slots for the last completed revisions and camera projection data.
+A new mapped-room list starts a new save session, even when the save profile number stays the same.
+A room change within the same area or a revisit can reuse the stored image when that key matches.
+A bench visit triggers a new capture if the game's map update changes the list version.
+The new image replaces the previous image for that area.
 The diagnostic bench test verified a sit with zero new rooms.
 The bench case that adds a newly mapped room still needs a live device test. [Bench probe](../work-explanation.md#switch-build-inspection)
 
-For an owned and supported area, the patch copies the area's map objects and calls the game's `GameMap.SetupMap` on that copy.
+For an owned area, the patch copies the area's map objects and calls the game's `GameMap.SetupMap` on that copy.
 That call applies the save's room visibility and pins.
 A private Unity camera draws the copy into a transparent 1920 × 1080 `RenderTexture`.
 The texture is a render target in memory.
@@ -86,12 +92,22 @@ The patch supplies a marker only when the Wayward Compass is equipped and it can
 | Live map state | The patch uses Unity's existing Switch socket service to send a `HKMAP-CAPTURE/1` UDP record to port `42682` every two game frames. |
 | Fallback state | The patch writes to Eden's `YuzuNative` Android log every eight game frames. The relay uses this path when direct updates stop. |
 | Map image | The game logs the PNG in numbered hex chunks. The relay follows Eden's disk log, checks the complete image, and accepts it only for the matching owned area and revision. |
+| Image recovery | If an owned area still has no image after eight seconds, the relay asks the game to resend it. |
 | Button state | The relay finds the Linux input device named `Odin Controller` and reads L1 and L3. It sends updated button state promptly using the most recent fresh position. |
 | Relay output | A local TCP stream on port `42681` sends live state and occasional image records to the app. |
 
 Direct positions keep marker movement responsive when Eden batches its log messages.
 At 60 game frames per second, a sample every two frames gives 30 position samples per second.
 One Thor test measured 30 position packets per second and 29.73 presented frames per second on the lower display. [Rate measurements](../work-explanation.md#faster-marker-position-updates)
+
+The guest UDP record has space-separated fields.
+The frame, save profile, revision, zone, root offset, and save generation are hexadecimal.
+The position fields contain the bits of two 32-bit floats or a pair of dashes.
+The owned field is `1` or `0`.
+
+```text
+HKMAP-CAPTURE/1 frame area room profile revision owned u v zone root_offset save_generation
+```
 
 The native TCP frame has tab-separated fields.
 The image header also contains the byte count of the PNG that follows it.
@@ -120,7 +136,12 @@ The window stays out of keyboard and gamepad focus.
 `MapSession` checks the title and Build ID and applies the L1 and L3 button transitions.
 It hides the overlay if the feed stops for 1.5 seconds.
 A new game session clears the pin and cache.
-The relay and app hold up to three area images in memory, with images matched by session, area, and revision.
+The relay and app each retain up to five compressed area images in RAM.
+The sixth area evicts the least recently viewed image.
+The relay keeps the observed zones for a root in a session map and prints a registration record when it sees a new pair.
+The relay clears these records at a session change.
+The app also caches up to five decoded images.
+Five full-size RGBA images use about 40 MiB, plus compressed PNG bytes and temporary memory.
 
 While the map is visible, the app checks for updates about every 16 milliseconds.
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.
@@ -133,8 +154,8 @@ Unpin removes the overlay window and exposes the lower app underneath. [Session]
 | --- | --- |
 | Thor | AYN Thor with its lower display enabled, Android 13 or later, USB debugging, and the built-in Odin Controller. |
 | Game | Your own Switch copy of Hollow Knight `1.3.2.9`, Program ID `0100633007D48000`, main Build ID `155C8506C654FB4DB14CC3AA668D029E`. |
-| Emulator | Stock Android Eden `1f6734c` with the native CPU layout used for verification. Its runtime must load the three matching module patches and expose its Eden log to the ADB shell. |
-| Save | An owned map for Ancient Basin or Royal Waterways. Equip Wayward Compass to display the live marker. |
+| Emulator | Stock Android Eden `1f6734c` with the native CPU layout used for verification. Its runtime must load the four matching module patches and expose its Eden log to the ADB shell. |
+| Save | An owned area map. Equip Wayward Compass to display the live marker. |
 | Workstation | ADB, JDK 17, Android SDK platform 35 and build tools 35.0.0, Python 3, Clang, `llvm-objcopy`, `llvm-readelf`, and Go 1.21 or later. |
 
 The Program ID identifies the title across updates.
@@ -158,7 +179,7 @@ python3 tools/live/build-patch.py --capture-compass
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/hk-map-relay tools/live/relay.go
 ```
 
-This produces `build/hk-map-debug.apk`, `build/hk-map-relay`, and three IPS files in `build/capture-compass/HK Map Live/exefs/`.
+This produces `build/hk-map-debug.apk`, `build/hk-map-relay`, and four IPS files in `build/capture-compass/HK Map Live/exefs/`.
 The APK uses a local development signing key.
 Keep that key to install future builds over the same app.
 
@@ -190,7 +211,7 @@ adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
 Close Hollow Knight before you copy the patches.
 For an upgrade, back up any previous HK Map files and disable any earlier HK Map variant in Eden.
 Run `adb -s "$SERIAL" shell pidof hk-map-relay` and stop any old relay with `adb -s "$SERIAL" shell kill PID`, using the reported PID.
-Use one matching set of three IPS files.
+Use one matching set of four IPS files.
 
 ```sh
 ADDON="$EDEN_FILES/load/0100633007D48000/HK Map Live/exefs"
@@ -237,8 +258,8 @@ Live verification also checks controller input and Eden's behavior across room l
 | Symptom | What to check |
 | --- | --- |
 | The map never opens | Check the enable switch, overlay permission, relay PID, and the relay log for `Reading Odin Controller` and `Connected to HK Map`. |
-| The room trail opens | Check that you installed the three IPS files from the `capture-compass` build. |
-| **Waiting for area map** persists | Check that all three patches are enabled, the relay has the correct image log path, and it started before the game rendered the area. Restart the game after the relay is ready. |
+| The room trail opens | Check that you installed the four IPS files from the `capture-compass` build. |
+| **Waiting for area map** persists | Check that all four patches are enabled, the relay has the correct image log path, and it started before the game rendered the area. Restart the game after the relay is ready. |
 | **No map for this area** | Check area support and map ownership in the save. |
 | The image appears without a marker | Equip Wayward Compass and move to a room the game can place on the map. |
 

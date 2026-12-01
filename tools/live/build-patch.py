@@ -20,7 +20,11 @@ RENDER_BUILD = "80D47EC27D36E0FE5B5643C07D7065131F1215DF"
 RENDER_BASE = 0x2657000  # subsdk0 follows the main module
 RENDER_PADDING = 0x2F45B4
 RENDER_PADDING_END = 0x2F5000
-REGION_MAGIC = 0x484B4D35
+RESOLVER_BUILD = "0923E361F72CAD629BD0149FC54D62255DF7A871"
+RESOLVER_PADDING = 0x17A0
+RESOLVER_BASE = -0x4000
+RESOLVER_PADDING_END = 0x2000
+REGION_MAGIC = 0x484B4D36
 BENCH_HOOK = 0x7BFD98
 DEBUG_LOG = 0x2D18000 + 0xA9DF4
 SOCKET_INIT_CHECK = 0xB4D3B8
@@ -167,10 +171,12 @@ def build_project_payload(clang, objcopy, folder, visuals, compass):
         state_defines.append("-DHK_MAP_CAPTURE_VISUALS")
     if compass:
         state_defines.append("-DHK_MAP_CAPTURE_COMPASS")
-    compass_defines = ["-DHK_MAP_CAPTURE_COMPASS", "-fno-vectorize", "-fno-slp-vectorize"] if compass else []
+    marker_options = ["-fno-vectorize", "-fno-slp-vectorize"]
+    if compass:
+        marker_options.append("-DHK_MAP_CAPTURE_COMPASS")
     subprocess.run([*toolchain, *state_defines, directory / "project.S", "-o", state], check=True)
     marker, symbols = compile_c_payload(toolchain, objcopy, folder, directory / "project.c",
-                                         compass_defines, "project_marker")
+                                         marker_options, "project_marker")
     subprocess.run([objcopy, "-O", "binary", "--only-section=.text", state, state.with_suffix(".bin")], check=True)
     code = bytearray(state.with_suffix(".bin").read_bytes())
     magic = REGION_MAGIC if compass else 0x484B4D31 + visuals
@@ -199,6 +205,16 @@ def build_render_payload(clang, objcopy, folder):
     if RENDER_PADDING + len(payload) > RENDER_PADDING_END:
         raise ValueError(f"Renderer needs {len(payload)} bytes of subsdk0 padding")
     return payload, RENDER_BASE + RENDER_PADDING + 4 + symbols["prepare_region"]
+
+
+def build_resolver_payload(clang, objcopy, folder):
+    code, symbols = compile_c_payload([clang, "-target", "aarch64-none-elf", "-c"], objcopy, folder,
+                                      Path(__file__).with_name("resolve-area.c"),
+                                      ["-fno-vectorize", "-fno-slp-vectorize"], "resolve_area")
+    payload = struct.pack("<I", REGION_MAGIC) + code
+    if RESOLVER_PADDING + len(payload) > RESOLVER_PADDING_END:
+        raise ValueError(f"Area resolver needs {len(payload)} bytes of rtld padding")
+    return payload, RESOLVER_BASE + RESOLVER_PADDING + 4 + symbols["resolve_area"]
 
 
 def main():
@@ -233,6 +249,7 @@ def main():
     paced = args.capture_paced or project_mode
     project = None
     render = None
+    resolver = None
 
     with tempfile.TemporaryDirectory(prefix="hk-map-build-") as temporary:
         obj = Path(temporary) / "position.o"
@@ -261,6 +278,7 @@ def main():
             command.append("-DHK_MAP_CAPTURE_PINNED")
         if args.capture_compass:
             command.append("-DHK_MAP_CAPTURE_COMPASS")
+            resolver, resolver_entry = build_resolver_payload(args.clang, args.objcopy, Path(temporary))
             render, render_entry = build_render_payload(args.clang, args.objcopy, Path(temporary))
         if project_mode:
             command.append("-DHK_MAP_CAPTURE_PROJECT")
@@ -319,6 +337,7 @@ def main():
         calls[0x81] = render_entry
         calls[0x52] = 0x6F2BA0
         calls[0x83] = DEBUG_LOG
+        calls[0x85] = resolver_entry
     offsets = patch_calls(data, calls, PADDING)
 
     entries = [record(HOOK, branch(HOOK, PADDING)), record(PADDING, data)]
@@ -371,6 +390,11 @@ def main():
         render_path = path.with_name(f"{RENDER_BUILD}.ips")
         render_path.write_bytes(b"IPS32" + record(RENDER_PADDING, render) + b"EEOF")
         print(render_path)
+
+    if resolver is not None:
+        resolver_path = path.with_name(f"{RESOLVER_BUILD}.ips")
+        resolver_path.write_bytes(b"IPS32" + record(RESOLVER_PADDING, resolver) + b"EEOF")
+        print(resolver_path)
 
 
 if __name__ == "__main__":

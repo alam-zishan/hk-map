@@ -1,7 +1,7 @@
 # HK Map
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
-The native map add-on supports Ancient Basin and Royal Waterways and shows the Knight's live position.
+The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
 The separate room-view build shows position and trail dots in the current room.
 
 | Upper display | Lower display |
@@ -116,16 +116,16 @@ Hold L1, click L3, then release L1 to pin the lower map.
 The first capture can show **Waiting for area map** while the game renders and sends the image.
 Hollow Knight anchors the map marker at the tram entrance while the Knight walks inside the tram.
 The lower map has one live marker and shows the native region without the upper-screen HUD.
-Automatic capture currently supports Ancient Basin and Royal Waterways.
+Automatic capture uses the area and ownership rules from the game's Quick Map.
 Pinning and unpinning control visibility.
 
-Build the three-file add-on from this directory.
+Build the four-file add-on from this directory.
 
 ```sh
 python3 tools/live/build-patch.py --capture-compass
 ```
 
-With the game closed, copy all three IPS files from `build/capture-compass/HK Map Live/exefs/` into the title's `HK Map Live/exefs/` folder.
+With the game closed, copy all four IPS files from `build/capture-compass/HK Map Live/exefs/` into the title's `HK Map Live/exefs/` folder.
 Install the APK and start the rebuilt relay before loading the save.
 Start it with the image log path in its environment.
 
@@ -137,7 +137,7 @@ adb -s SERIAL shell 'HK_MAP_EDEN_IMAGE_LOG=/sdcard/Android/data/dev.eden.eden_em
 
 ## Regional map test
 
-The regional renderer can keep three decoded area images in memory.
+The regional renderer can keep five decoded area images in memory.
 It reuses an image when the save session, area, and map revision match.
 Full and cropped views share the image and use the same coordinate transform for the dots and touch.
 The renderer draws no regional image for an unowned area and accepts routes only through rooms listed as visible.

@@ -37,7 +37,21 @@ void publish_position(uintptr_t main, const char *data, uintptr_t length, uint32
     const uint64_t destination[] = {loopback, 0};
     intptr_t (*const send_to)(int, const void *, uintptr_t, int, const void *, unsigned) =
         (void *)(main + 0x1711a20);
-    send_to((int)(*socket_slot - 1), data, length, 0x80, destination, sizeof(destination)); // MSG_DONTWAIT.
+    int socket = (int)(*socket_slot - 1);
+    send_to(socket, data, length, 0x80, destination, sizeof(destination)); // MSG_DONTWAIT.
+    if (frame % 8 != 0) {
+        return;
+    }
+    uint32_t request[2];
+    intptr_t (*const receive_from)(int, void *, uintptr_t, int, void *, unsigned *) =
+        (void *)(main + 0x1711a00);
+    if (receive_from(socket, request, sizeof(request), 0x80, 0, 0) == sizeof(request)
+            && request[0] == 0x31504d48 && frame - request[1] < 16) { // HMP1 and a recent position frame.
+        unsigned slot = *(const unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_SLOT);
+        if (slot) {
+            ((uint64_t *)(main + HK_MAP_COMPLETED_REVISIONS))[slot - 1] = 0;
+        }
+    }
 }
 
 typedef struct {
@@ -45,7 +59,7 @@ typedef struct {
     Vector3 origin, horizontal, vertical;
 } MapProjection;
 
-_Static_assert(sizeof(MapProjection) * 2 == HK_MAP_COMPLETED_REVISIONS - HK_MAP_PROJECTION,
+_Static_assert(sizeof(MapProjection) * HK_MAP_CACHE_SIZE == HK_MAP_COMPLETED_REVISIONS - HK_MAP_PROJECTION,
                "Projection slots must end before completed revisions");
 
 static MapProjection *capture_projection(uintptr_t main, unsigned region) {
@@ -108,7 +122,7 @@ uint64_t project_marker(uintptr_t main, Object hero,
         return UINT64_MAX;
     }
 #ifdef HK_MAP_CAPTURE_COMPASS
-    Object area = field(game_map, region == HK_MAP_WATERWAYS ? 0xe8 : 0x80);
+    Object area = field(game_map, *(const unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_ROOT));
 #else
     Object area = field(game_map, 0x80); // GameMap.areaAncientBasin
 #endif

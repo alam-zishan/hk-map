@@ -90,7 +90,7 @@ CaptureObjects prepare_region(uintptr_t main, Object map, uint64_t revision, Obj
     Object (*const text_renderer)(Object, Object) = (void *)(main + 0x26d0e4);
     void (*const update_text_mesh)(Object, Object) = (void *)(main + 0x26dc00);
 
-    const unsigned area_field = revision >> 56 == HK_MAP_WATERWAYS ? 0xe8 : 0x80;
+    const unsigned area_field = *(const unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_ROOT);
     Object area = field(map, area_field);
     Object player = field(map, 0x20);
     Object *sprite_slot = *(Object **)(main + 0x2431858);

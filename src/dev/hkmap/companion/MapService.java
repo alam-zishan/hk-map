@@ -371,7 +371,7 @@ public final class MapService extends Service {
                         RegionMap.Bounds visible = region.rooms().isEmpty() ? findArtworkBounds(decoded) : null;
                         image = new AreaImage(decoded, visible);
                         bitmaps.put(key, image);
-                        while (bitmaps.size() > 3) {
+                        while (bitmaps.size() > MapSession.MAP_CACHE_SIZE) {
                             bitmaps.remove(bitmaps.keySet().iterator().next());
                         }
                     }

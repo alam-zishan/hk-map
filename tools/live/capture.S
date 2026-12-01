@@ -611,29 +611,37 @@ capture_return:
 capture_revision:
     ldr x10, [x0, #0x448] // HeroController.gm
     cbz x10, capture_no_revision
+#ifdef HK_MAP_CAPTURE_COMPASS
+    movz x12, #HK_MAP_ACTIVE & 0xffff
+    movk x12, #HK_MAP_ACTIVE >> 16, lsl #16
+    add x12, x28, x12
+    ldr x8, [x12] // Scene used to resolve this slot.
+    ldr x9, [x10, #0x28] // GameManager.sceneName
+    cmp x8, x9
+    b.ne capture_no_revision
+    ldp w11, w9, [x12, #HK_MAP_ACTIVE_SLOT]
+    cbz w11, capture_no_revision
+#else
     ldr x9, [x10, #0xb8] // GameManager.sm
     cbz x9, capture_no_revision
     ldr w9, [x9, #0x1c] // SceneManager.mapZone
-#ifdef HK_MAP_CAPTURE_COMPASS
-    map_region w9, w11
-    cbz w11, capture_no_revision
-#else
     cmp w9, #19 // Abyss
     ccmp w9, #29, #4, ne // Lower Tram
     b.ne capture_no_revision
 #endif
     ldr x8, [x0, #0x480] // HeroController.playerData
     cbz x8, capture_no_revision
+#ifndef HK_MAP_CAPTURE_COMPASS
     ldrb w9, [x8, #0xb10] // PlayerData.mapAbyss
-#ifdef HK_MAP_CAPTURE_COMPASS
-    ldrb w12, [x8, #0xb0a] // PlayerData.mapWaterways
-    cmp w11, #HK_MAP_WATERWAYS
-    csel w9, w12, w9, eq
 #endif
     cbz w9, capture_no_revision
     ldr x9, [x8, #0xac8] // PlayerData.scenesMapped
     cbz x9, capture_no_revision
+#ifdef HK_MAP_CAPTURE_COMPASS
+    ldr w8, [x12, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
+#else
     ldr w8, [x8, #0x18] // PlayerData.profileID
+#endif
     ldr w9, [x9, #0x1c] // List<string>._version
     orr x9, x9, x8, lsl #32
 #ifdef HK_MAP_CAPTURE_COMPASS
