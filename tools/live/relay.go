@@ -34,6 +34,7 @@ const (
 	maxCaptureBytes = 1024 * 1024
 	captureChunk    = 384
 	imageCacheSize  = 5
+	areaZoneLimit   = 256 // This registry is for discovery logs only.
 )
 
 type position struct {
@@ -479,6 +480,11 @@ type areaIdentity struct {
 	legacyName string
 }
 
+type areaZone struct {
+	root uint32
+	zone uint32
+}
+
 func (snapshot mapSnapshot) identity() areaIdentity {
 	if snapshot.root != 0 {
 		return areaIdentity{root: snapshot.root}
@@ -579,7 +585,7 @@ func main() {
 	var session string
 	var sent regionKey
 	images := make(imageCache, 0, imageCacheSize)
-	areaZones := make(map[areaIdentity]map[uint32]bool)
+	areaZones := make(map[areaZone]struct{})
 	var missingSince time.Time
 	for {
 		var newImage []byte
@@ -637,15 +643,10 @@ func main() {
 					missingSince = time.Time{}
 					sent = regionKey{}
 				}
-				if next.root != 0 {
-					identity := next.identity()
-					zones := areaZones[identity]
-					if zones == nil {
-						zones = make(map[uint32]bool)
-						areaZones[identity] = zones
-					}
-					if !zones[next.zone] {
-						zones[next.zone] = true
+				if next.root != 0 && len(areaZones) < areaZoneLimit {
+					pair := areaZone{next.root, next.zone}
+					if _, seen := areaZones[pair]; !seen {
+						areaZones[pair] = struct{}{}
 						log.Printf("Registered area=%s root=%#x zone=%d room=%s profile=%d epoch=%d version=%x owned=%t",
 							next.area, next.root, next.zone, next.room, next.profile, next.epoch, next.version, next.owned)
 					}
