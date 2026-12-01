@@ -29,6 +29,21 @@ The tested Eden build is `1f6734c` under package `dev.eden.eden_emulator`.
 Verify the Eden build in its UI or startup log if the package output does not show its revision.
 Long-press Hollow Knight in the Eden library and open **Info** to check the title and Program ID.
 The supported game release is Hollow Knight for Switch `1.3.2.9` with Program ID `0100633007D48000`.
+
+In Hollow Knight's per-game settings, open **Graphics** and scroll to **Advanced**.
+Set **GPU Mode** to **Accurate**.
+Launch Hollow Knight again to apply the setting.
+On the tested Eden build, **Balanced** can shift captured pixels across image edges, which separates labels from their rooms.
+Keep this setting local to Hollow Knight.
+
+Check the most recent GPU accuracy entry after launching Hollow Knight.
+Eden logs **Accurate** as `High`.
+
+```sh
+adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
+  grep -F 'Renderer.gpu_accuracy:' | tail -n 1 | grep -F 'Renderer.gpu_accuracy: High'
+```
+
 Use the log from a normal launch of this copy of Hollow Knight to check which executables Eden loaded.
 If you need a fresh log, launch the game and exit through Eden before installing the add-on.
 
@@ -104,6 +119,7 @@ Launch Hollow Knight in Eden and load the owner's chosen save.
 For this test, use Ancient Basin or Royal Waterways with the area map owned and Wayward Compass equipped.
 Hold L1 and click L3, then release L1.
 Verify that gameplay stays on the upper display and that the area map stays on the lower display.
+When Forgotten Crossroads is available, check that the Greenpath label is on the left and that both Resting Grounds labels stay with their arrows.
 Move on safe ground and check that the Knight marker follows the player.
 Click L3 again and check that the lower display returns to what was there before.
 Restart the relay after a Thor reboot.
