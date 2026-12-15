@@ -143,6 +143,7 @@ class SetupTest(unittest.TestCase):
         phone = Android("new")
         original = phone.shell
         last = "mLastPausedActivity: ActivityRecord{old u0 eden/.EmulationActivity} t-1 f}}"
+        last += "\n    source=ActivityRecord{old u0 eden/.EmulationActivity} t94} SCREEN_ORIENTATION_SENSOR_LANDSCAPE"
         current = last + "\n* Hist #0: ActivityRecord{live u0 eden/.EmulationActivity} t94}"
         phone.shell = lambda command: current if command.startswith("dumpsys activity activities") else original(command)
         with self.assertRaisesRegex(app.SetupError, "Exit the game"):

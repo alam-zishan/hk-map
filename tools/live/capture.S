@@ -80,6 +80,34 @@ capture_region:
     add x26, x0, #32
     add x26, x26, x27
 #ifdef HK_MAP_CAPTURE_COMPASS
+    // Mirror this frame's eight log chunks in one loopback datagram. Eden
+    // stops writing the disk log at 100 MiB and logcat truncates the burst.
+    // Copy only valid PNG bytes. Keep the managed array and log path intact.
+    subs w9, w23, w27
+    b.ls capture_finish_queue
+    mov w10, #3072
+    cmp w9, w10
+    csel w9, w9, w10, lo
+    sub sp, sp, #3104
+    movz w8, #0x4d48
+    movk w8, #0x3250, lsl #16 // HMP2
+    stp w8, w25, [sp]
+    stp w27, w23, [sp, #8]
+    ldr x8, [x19, #16] // Revision, save generation, area slot
+    str x8, [sp, #16]
+    add x2, x9, #24
+    mov x10, x26
+    add x11, sp, #24
+capture_copy_packet:
+    ldrb w8, [x10], #1
+    strb w8, [x11], #1
+    subs w9, w9, #1
+    b.ne capture_copy_packet
+    mov x0, x28
+    mov x1, sp
+    mov w3, #1 // Reuse the open position socket without polling for requests.
+    .word 0xa700008a // publish_position
+    add sp, sp, #3104
     mov w8, #8
     str w8, [sp, #32] // Bound transfer work per game frame.
 #endif

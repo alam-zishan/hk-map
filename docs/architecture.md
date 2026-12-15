@@ -25,7 +25,7 @@ flowchart LR
         Bottom["Lower display"]
         Game -->|"Gameplay"| Top
         Game -->|"Live state via UDP 42682"| Relay
-        Game -->|"Map PNG via Eden disk log"| Relay
+        Game -->|"Map PNG via UDP and Eden disk log"| Relay
         Relay -->|"Recovery request via UDP"| Game
         Game -->|"Fallback state via logcat"| Relay
         Controller -->|"L1 and L3"| Relay
@@ -96,17 +96,19 @@ The patch supplies a marker only when the Wayward Compass is equipped and it can
 | --- | --- |
 | Live map state | The patch uses Unity's existing Switch socket service to send a `HKMAP-CAPTURE/1` UDP record to port `42682` every two game frames. |
 | Fallback state | The patch writes to Eden's `YuzuNative` Android log every eight game frames. The relay uses this path when direct updates stop. |
-| Map image | The game logs the PNG in numbered hex chunks. The relay follows Eden's disk log, checks the complete image, and accepts it only for the matching owned area and revision. |
+| Map image | The game sends up to 3,072 PNG bytes per frame on the existing loopback socket. It still writes the eight corresponding 384-byte chunks to Eden’s log. The relay accepts the first valid copy for the matching map and ignores duplicates. |
 | Image recovery | If an owned area still has no image after eight seconds, the relay asks the game to resend it. |
 | Button state | The relay prefers the built-in Odin Controller or selects a single compatible Linux gamepad. Pass `--controller eventN` for an explicit compatible input or `--controller off` to disable it. L1 and L3 changes use the most recent fresh position. |
 | Relay output | A local TCP stream on port `42681` sends live state and occasional image records to the app. |
 
 Direct positions keep marker movement responsive when Eden batches its log messages.
 At 60 game frames per second, a sample every two frames gives 30 position samples per second.
-The [relay writer](../tools/live/relay.go#L964) reuses the last encoded snapshot for identical updates. It still sends each heartbeat and processes room observations before encoding.
+The [relay writer](../tools/live/relay.go#L1017) reuses the last encoded snapshot for identical updates. It still sends each heartbeat and processes room observations before encoding.
 One Thor test measured 30 position packets per second and 29.73 presented frames per second on the lower display. [Rate measurements](../work-explanation.md#faster-marker-position-updates)
 
-The guest UDP record has space-separated fields.
+The [image datagram](../tools/live/capture.S#L82) starts with `HMP2` and five little-endian 32-bit words. They carry capture frame, byte offset, total PNG length, map revision and the packed area slot (high byte) with save generation (low 24 bits). The final block can be shorter. The [relay](../tools/live/relay.go#L365) accepts images from the position sender. It keeps each transport’s assembly separate and checks the complete PNG before forwarding. Image arrivals cannot advance position or renew its freshness. The current-area retry request remains `HMP1`.
+
+The guest position record has space-separated fields.
 The frame, save profile, revision, zone, root offset, and save generation are hexadecimal.
 The position fields contain the bits of two 32-bit floats or a pair of dashes.
 The owned field is `1` or `0`.
@@ -139,7 +141,7 @@ HKMAP/LAYOUT program_id build_id session area revision 0 room_count passage_coun
 HKMAP/TILE   program_id build_id session area revision png_bytes 0 0 left top right bottom
 ```
 
-[The relay](../tools/live/relay.go#L109) sends `HKMAP/5` with nine trailing decimal counters, ending in Geo. Without valid Geo, `HKMAP/4` supplies eight counters. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L43) accepts all three. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
+[The relay](../tools/live/relay.go#L111) sends `HKMAP/5` with nine trailing decimal counters, ending in Geo. Without valid Geo, `HKMAP/4` supplies eight counters. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L43) accepts all three. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
 
 `u` and `v` carry the projected position or a pair of dashes.
 The live image arrives first. Layout records update its world rectangle, mapped room rectangles and directed passages without retransmitting pixels.
@@ -186,7 +188,7 @@ While the journal is visible the app requests its field list for the slot in `Li
 
 The [installation guide](../agent-setup.md#requirements) lists runtime requirements, build tools and supported executable IDs. The Android package is `dev.hkmap.atlas`. Java classes stay in the `dev.hkmap.companion` namespace. Setup resolves the installed package UID and passes it to the reader. The old development app has its own UID.
 
-The title and four executable IDs guard offsets in a specific Switch build. A different game executable needs a fresh validation of code and object offsets. Ports and record formats are shared by the three components. Gamepad support uses Linux L1 and L3 codes 310 and 317. The [input selector](../tools/live/relay.go#L517) discovers the event number. Setup passes `HK_MAP_CONTROLLER` and the selected package’s `HK_MAP_EDEN_IMAGE_LOG` to the relay.
+The title and four executable IDs guard offsets in a specific Switch build. A different game executable needs a fresh validation of code and object offsets. Ports and record formats are shared by the three components. Gamepad support uses Linux L1 and L3 codes 310 and 317. The [input selector](../tools/live/relay.go#L570) discovers the event number. Setup passes `HK_MAP_CONTROLLER` and the selected package’s `HK_MAP_EDEN_IMAGE_LOG` to the relay.
 
 ## Build and run the native map
 

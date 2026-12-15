@@ -316,7 +316,9 @@ def setup(adb, args, hashes, root):
         # Live foreground and background tasks still have an ActivityRecord.
         records = adb.shell(f"dumpsys activity activities | grep -F {quote(package + '/')} "
                             "| grep EmulationActivity || :")
+        # A display can also retain the closed game's orientation source.
         if any("ActivityRecord{" in row and " t-1 " not in row and "mLastPausedActivity" not in row
+               and not (row.lstrip().startswith("source=ActivityRecord{") and " SCREEN_ORIENTATION_" in row)
                for row in records.splitlines()):
             raise SetupError("Exit the game in Eden before changing add-ons. Run setup.py again.")
     if not installed(adb, hashes):
