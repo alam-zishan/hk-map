@@ -1,7 +1,6 @@
 package dev.hkmap.companion;
 
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,10 +23,18 @@ final class TelemetryServer implements Closeable {
 
     private final ServerSocket listener;
     private final MapSession session;
+    private final Runnable onChange;
+    private final byte[] lineBytes = new byte[MAX_FRAME_BYTES];
+    private String previousLine;
     private volatile Socket client;
 
     TelemetryServer(MapSession session, int port) throws IOException {
+        this(session, port, () -> {});
+    }
+
+    TelemetryServer(MapSession session, int port, Runnable onChange) throws IOException {
         this.session = session;
+        this.onChange = onChange;
         listener = new ServerSocket();
         try {
             listener.setReuseAddress(true);
@@ -56,15 +63,18 @@ final class TelemetryServer implements Closeable {
                 // Keep the socket so the relay need not resend every tile.
                 connection.setSoTimeout(10_000);
                 InputStream input = new BufferedInputStream(connection.getInputStream());
+                MapSession.Frame.Decoder decoder = new MapSession.Frame.Decoder();
+                previousLine = null;
                 String line;
                 while ((line = readFrame(input)) != null) {
                     if (line.startsWith("HKMAP/TILE\t")) {
                         session.cacheTile(readRegion(line, input));
                     } else if (line.startsWith("HKMAP/IMAGE\t") || line.startsWith("HKMAP/LAYOUT\t")) {
                         session.cache(readRegion(line, input));
-                    } else {
-                        session.receive(MapSession.Frame.parse(line), System.nanoTime());
+                    } else if (!session.receive(decoder.parse(line), System.nanoTime())) {
+                        continue;
                     }
+                    onChange.run();
                 }
             } catch (IllegalArgumentException invalidFrame) {
                 // A different game or malformed position cannot resume a pinned map.
@@ -74,6 +84,7 @@ final class TelemetryServer implements Closeable {
             } finally {
                 client = null;
                 session.disconnect();
+                onChange.run();
             }
         }
     }
@@ -116,8 +127,8 @@ final class TelemetryServer implements Closeable {
             return new RegionMap(key, active.picture(), Map.copyOf(rooms), Map.copyOf(passages),
                     RegionMap.Bounds.world(fields));
         }
-        byte[] picture = input.readNBytes(length);
-        if (picture.length != length) {
+        byte[] picture = new byte[length];
+        if (input.readNBytes(picture, 0, length) != length) {
             throw new IOException("Incomplete map image");
         }
         ByteBuffer png = ByteBuffer.wrap(picture);
@@ -142,7 +153,7 @@ final class TelemetryServer implements Closeable {
         return result;
     }
 
-    private static String[] readFields(InputStream input) throws IOException {
+    private String[] readFields(InputStream input) throws IOException {
         String line = readFrame(input);
         if (line == null) {
             throw new IOException("Incomplete map layout");
@@ -150,17 +161,25 @@ final class TelemetryServer implements Closeable {
         return line.split("\t", -1);
     }
 
-    private static String readFrame(InputStream input) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    private String readFrame(InputStream input) throws IOException {
+        int size = 0;
+        boolean same = true;
         int value;
         while ((value = input.read()) != -1) {
             if (value == '\n') {
-                return bytes.toString(StandardCharsets.US_ASCII);
+                if (!same || previousLine == null || previousLine.length() != size) {
+                    previousLine = new String(lineBytes, 0, size, StandardCharsets.US_ASCII);
+                }
+                return previousLine;
             }
-            if (bytes.size() == MAX_FRAME_BYTES || (value != '\t' && (value < 32 || value > 126))) {
+            if (size == MAX_FRAME_BYTES || (value != '\t' && (value < 32 || value > 126))) {
                 throw new IOException("Invalid map frame");
             }
-            bytes.write(value);
+            if (lineBytes[size] != value) {
+                lineBytes[size] = (byte) value;
+                same = false;
+            }
+            size++;
         }
         return null;
     }

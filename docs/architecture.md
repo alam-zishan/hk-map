@@ -1,6 +1,6 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.7.0](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
+[HK Map Atlas 0.7.1](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
@@ -103,6 +103,7 @@ The patch supplies a marker only when the Wayward Compass is equipped and it can
 
 Direct positions keep marker movement responsive when Eden batches its log messages.
 At 60 game frames per second, a sample every two frames gives 30 position samples per second.
+The [relay writer](../tools/live/relay.go#L903) reuses the last encoded snapshot for identical updates. It still sends each heartbeat and processes room observations before encoding.
 One Thor test measured 30 position packets per second and 29.73 presented frames per second on the lower display. [Rate measurements](../work-explanation.md#faster-marker-position-updates)
 
 The guest UDP record has space-separated fields.
@@ -138,7 +139,7 @@ HKMAP/LAYOUT program_id build_id session area revision 0 room_count passage_coun
 HKMAP/TILE   program_id build_id session area revision png_bytes 0 0 left top right bottom
 ```
 
-[The relay](../tools/live/relay.go#L109) sends `HKMAP/5` with nine trailing decimal counters, ending in Geo. Without valid Geo, `HKMAP/4` supplies eight counters. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L34) accepts all three. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
+[The relay](../tools/live/relay.go#L109) sends `HKMAP/5` with nine trailing decimal counters, ending in Geo. Without valid Geo, `HKMAP/4` supplies eight counters. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L43) accepts all three. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
 
 `u` and `v` carry the projected position or a pair of dashes.
 The live image arrives first. Layout records update its world rectangle, mapped room rectangles and directed passages without retransmitting pixels.
@@ -164,19 +165,19 @@ A new game session clears the pin and cache.
 An explicit open pins the first available owned area once. The relay and app retain up to 14 compressed area images each in RAM.
 The relay keeps the observed zones for a root in a session map and prints a registration record when it sees a new pair.
 The relay clears these records at a session change.
-The app caches two decoded area images at about 7.91 MiB each.
-World decodes on a worker thread, trims detached Quick Map lettering on a copy and draws cropped tiles at their native positions.
+The app keeps two decoded area images. [AreaImage](../src/dev/hkmap/companion/AreaImage.java#L29) trims transparent borders and keeps the original coordinates for drawing, route sampling and taps. A full 1080p RGBA capture takes 7.91 MiB before trimming.
+World decodes on a worker thread, reuses its decode buffer and retains finished tiles when the same PNG is already loaded. It trims detached Quick Map lettering on a copy and skips tiles outside the viewport.
 Screen-space area labels avoid each other and the two markers. The original area PNG remains intact. [World rendering](../src/dev/hkmap/companion/WorldAtlas.java)
 Room guidance follows a directed graph. The [planner](../src/dev/hkmap/companion/RoomLinks.java#L34) prefers walked paths. Estimated paths can use additional standard exits if both endpoints are mapped in this area. Labels open an area guide by root ID and terrain taps still zoom. The drawing estimates turns from artwork after the room sequence is known. Each position update projects onto the current room’s segments. The app keeps the original points so backtracking reveals the path again. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
 
-While the map is visible, the app checks for updates about every 16 milliseconds.
+[TelemetryServer](../src/dev/hkmap/companion/TelemetryServer.java#L55) notifies the UI of changes. The receiver reuses the last validated frame on identical input and reuses metadata when only the coordinates change. Every sample still updates freshness. Doorway holds and feed expiry have separate deadlines. While the Knight is still, visible trail dots fade on a 60 ms timer for their remaining lifetime. Touch and new positions can redraw immediately. [Thor measurements](performance.md)
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.
 Follow calculates that transform around the current marker on each position update.
 Unpin removes the overlay window and exposes the lower app underneath. [Session](../src/dev/hkmap/companion/MapSession.java) · [Display setup](../src/dev/hkmap/companion/SetupActivity.java) · [Renderer](../src/dev/hkmap/companion/MapService.java)
 
 ## Field Journal
 
-[Knight](../src/dev/hkmap/companion/KnightPanel.java#L86) renders the active frame’s health and Soul values, including Lifeblood and reserve, plus live Geo. The [journal](../src/dev/hkmap/companion/JournalView.java#L165) updates the meters when readings or pause state change, including while stationary. A stalled feed labels the held values **Paused**. A legacy feed shows the saved set under **Last save**. Live values still work without the reader. [Progress](../src/dev/hkmap/companion/KnightJournal.java#L79), Nail tier, spell tiers and base damage come from the last save. Only the sidebar preference persists across journal sessions on disk.
+[Knight](../src/dev/hkmap/companion/KnightPanel.java#L86) renders the active frame’s health and Soul values, including Lifeblood and reserve, plus live Geo. The [journal](../src/dev/hkmap/companion/JournalView.java#L164) updates the meters when readings or pause state change, including while stationary. A stalled feed labels the held values **Paused**. A legacy feed shows the saved set under **Last save**. Live values still work without the reader. [Progress](../src/dev/hkmap/companion/KnightJournal.java#L79), Nail tier, spell tiers and base damage come from the last save. Only the sidebar preference persists across journal sessions on disk.
 
 The [launcher](../tools/start-journal.sh) selects one Eden user directory and the package UID. The [Go reader](../tools/journal/server_linux.go) listens on the Android abstract socket `hk-map-journal-<uid>`. It accepts only that UID. The [client](../src/dev/hkmap/companion/JournalReader.java) checks the peer is Android shell (UID 2000). No external service receives player data.
 

@@ -428,9 +428,11 @@ func readLogcat(ctx context.Context, updates chan<- guestUpdate) error {
 	return waitError
 }
 
-func watchImageLog(ctx context.Context, path string, images chan<- guestUpdate) {
+func watchImageLog(ctx context.Context, path string, images chan<- guestUpdate, resume bool) {
 	for ctx.Err() == nil {
-		if err := followImageLog(ctx, path, images); err != nil && ctx.Err() == nil {
+		err := followImageLog(ctx, path, images, resume)
+		resume = false
+		if err != nil && ctx.Err() == nil {
 			log.Printf("Eden image log: %v", err)
 		}
 		select {
@@ -440,13 +442,18 @@ func watchImageLog(ctx context.Context, path string, images chan<- guestUpdate) 
 	}
 }
 
-func followImageLog(ctx context.Context, path string, images chan<- guestUpdate) error {
+func followImageLog(ctx context.Context, path string, images chan<- guestUpdate, resume bool) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
 	// Android's tail -n 0 can replay the current file. Start after its last byte.
 	start := "+" + strconv.FormatInt(info.Size()+1, 10)
+	// Explicit hot restart within the current Eden session only. The live
+	// snapshot must match before an image can enter the RAM cache.
+	if resume {
+		start = "+1"
+	}
 	command := exec.CommandContext(ctx, "/system/bin/toybox", "tail", "-c", start, "-F", "-s", "0.05", "--", path)
 	pipe, err := command.StdoutPipe()
 	if err != nil {
@@ -458,7 +465,11 @@ func followImageLog(ctx context.Context, path string, images chan<- guestUpdate)
 	var receiver captureReceiver
 	scanner := bufio.NewScanner(pipe)
 	for scanner.Scan() {
-		update, ok := receiver.update(scanner.Text())
+		line := scanner.Bytes()
+		if !bytes.Contains(line, []byte("HKMAP-CAPTURE/1 ")) && !bytes.Contains(line, []byte("HKMAP-PNG/1 ")) {
+			continue
+		}
+		update, ok := receiver.update(string(line))
 		if !ok || update.image == nil {
 			continue
 		}
@@ -880,6 +891,32 @@ func sendImage(output io.Writer, session string, key regionKey, image []byte) er
 	return err
 }
 
+// The game can report a different observed room on every frame even at
+// rest. Reuse identical encoded frames, but send every heartbeat on time.
+type snapshotWriter struct {
+	buffer  bytes.Buffer
+	last    mapSnapshot
+	session string
+	buttons buttons
+}
+
+func (w *snapshotWriter) send(output io.Writer, session string, s mapSnapshot, state buttons) error {
+	// The caller already applied observations to the layout and Shade.
+	s.frame, s.tile, s.obs, s.placement = 0, 0, observation{}, rect{}
+	if w.buffer.Len() == 0 || s != w.last || session != w.session || state != w.buttons {
+		w.buffer.Reset()
+		if err := sendSnapshot(&w.buffer, session, s, state); err != nil {
+			return err
+		}
+		w.last, w.session, w.buttons = s, session, state
+	}
+	n, err := output.Write(w.buffer.Bytes())
+	if err == nil && n != w.buffer.Len() {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--learn" {
 		if err := learn(os.Stdin, os.Stdout); err != nil {
@@ -900,15 +937,19 @@ func main() {
 	go watchGame(ctx, updates, logReaderDone)
 	go watchPositions(ctx, updates)
 	var fileImages chan guestUpdate
-	if path := os.Getenv("HK_MAP_EDEN_IMAGE_LOG"); path != "" {
+	imageLog := os.Getenv("HK_MAP_EDEN_IMAGE_LOG")
+	resume := os.Getenv("HK_MAP_RESUME_IMAGES") == "1"
+	if imageLog != "" && !resume {
 		fileImages = make(chan guestUpdate, 1)
-		go watchImageLog(ctx, path, fileImages)
+		go watchImageLog(ctx, imageLog, fileImages, false)
 	}
 
 	var sample position
 	var snapshot mapSnapshot
 	var lastSample, lastSnapshot, lastDirect, lastImageProgress, retryAfter time.Time
 	var state buttons
+	var frames snapshotWriter
+	pin := os.Getenv("HK_MAP_PIN") == "1"
 	var client net.Conn
 	var session string
 	var sent regionKey
@@ -1011,6 +1052,11 @@ func main() {
 				}
 				atlas.update(previous, next)
 				snapshot, lastSnapshot = next, now
+				if resume && imageLog != "" && next.owned && update.direct {
+					resume = false
+					fileImages = make(chan guestUpdate, 1)
+					go watchImageLog(ctx, imageLog, fileImages, true)
+				}
 				newImage = update.image
 				source = *update.snapshot
 			}
@@ -1062,7 +1108,7 @@ func main() {
 		if regional {
 			snapshot.life = atlas.life
 			snapshot.shade = atlas.shade(snapshot)
-			if os.Getenv("HK_MAP_PIN") == "1" && snapshot.owned && pinnedSession != session && !state.l1 && !state.l3 {
+			if pin && snapshot.owned && pinnedSession != session && !state.l1 && !state.l3 {
 				err = sendSnapshot(client, session, snapshot, buttons{l1: true})
 				if err == nil {
 					err = sendSnapshot(client, session, snapshot, buttons{l1: true, l3: true})
@@ -1072,7 +1118,7 @@ func main() {
 				}
 			}
 			if err == nil {
-				err = sendSnapshot(client, session, snapshot, state)
+				err = frames.send(client, session, snapshot, state)
 			}
 			key := snapshot.key()
 			image := images.get(key)
