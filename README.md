@@ -1,10 +1,11 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.4.2 build.
+See [current features and device checks](FEATURES.md) for the live 0.5.0 build.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
 The live map adds fading movement dots, room directions and a zoomable view of all owned areas.
+Tap **Journal** on a pinned map for saved Knight stats, abilities, inventory, charms, bosses, NPCs and area notes. The journal needs the [read-only save helper](agent-setup.md#start-the-field-journal).
 
 | Upper display | Lower display |
 | --- | --- |
@@ -29,6 +30,8 @@ Hollow Knight game imagery belongs to its rights holders.
 | Click L3 while holding L1 | Pin the map. |
 | Release L1 after pinning | Keep the map open and keep playing. |
 | **Open on bottom screen** | Pin the first owned area automatically. Resume Eden if paused. |
+| **Journal** and **Map** | Read the last save and return to the map. Tap a row to enlarge its illustration and read the notes. |
+| **Bosses** → **Info mode** | Show unconfirmed names and hints. The toggle resets when you leave the page. |
 | **World** and **Return** | Explore all charted areas or go back to the live area. Tap an area in World to zoom. |
 | Tap a room in the live area | Show a gold route to a selected point through known crossings. |
 | **Route to Shade** | Fit the route to the active Shade on screen. **Cancel** clears the route. |

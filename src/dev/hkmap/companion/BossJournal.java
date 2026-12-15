@@ -213,11 +213,29 @@ final class BossJournal {
     }
 
     static List<JournalEntry> bosses(Map<String, String> data) {
-        boolean godseeker = "true".equals(data.get("bossRushMode"));
+        return bosses(data, true, false);
+    }
+
+    // The supported Switch build predates Godmaster. Its progress total must be attainable.
+    static List<JournalEntry> switchBosses(Map<String, String> data, boolean hints) {
+        return bosses(data, false, hints);
+    }
+
+    private static List<JournalEntry> bosses(Map<String, String> data, boolean includeGodmaster, boolean hints) {
+        boolean godseeker = includeGodmaster && "true".equals(data.get("bossRushMode"));
         List<JournalEntry> entries = new ArrayList<>(ROSTER.size());
-        for (Boss boss : ROSTER) entries.add(entry(boss, data, godseeker));
-        // Stable ordering within each group. Every hidden row carries the same text.
-        entries.sort((a, b) -> a.state().compareTo(b.state()));
+        for (Boss boss : ROSTER) {
+            // Only the seven Godhome-exclusive fights have Pantheon completion evidence.
+            if (!includeGodmaster && boss.evidence.stream().anyMatch(e -> e.kind == Kind.PANTHEON)) continue;
+            JournalEntry row = entry(boss, data, godseeker);
+            if (hints && row.state() == State.UNKNOWN) {
+                row = new JournalEntry(boss.name, "Hint", hint(boss.name), "Unconfirmed", State.UNKNOWN);
+            }
+            entries.add(row);
+        }
+        // Keep the new clues in view when switching modes, without changing a single result.
+        entries.sort(java.util.Comparator.comparingInt(row ->
+                hints && row.state() == State.UNKNOWN ? -1 : row.state().ordinal()));
         return entries;
     }
 
@@ -260,5 +278,51 @@ final class BossJournal {
         String detail = boss.note;
         if (!hall.isEmpty()) detail += " Hall of Gods clears include " + hall + ".";
         return new JournalEntry(boss.name, result, detail, "Victories", State.YES);
+    }
+
+    private static String hint(String name) {
+        return switch (name) {
+            case "Broken Vessel" -> "In the Ancient Basin, something stirs inside an empty shell.";
+            case "Brooding Mawlek" -> "A lonely call rises from a pit in the Crossroads.";
+            case "The Collector" -> "Behind a locked tower door in the City, the jars are laughing.";
+            case "Crystal Guardian" -> "One bench in Crystal Peak is already taken.";
+            case "Dung Defender" -> "Laughter travels further than light in the Royal Waterways.";
+            case "Elder Hu" -> "A memorial in the Fungal Wastes still rings with old regrets.";
+            case "Enraged Guardian" -> "Above a stolen seat in the Peak, the light burns twice as hot.";
+            case "Failed Champion" -> "Above an old Crossroads arena, armour weighs less in dreams.";
+            case "False Knight" -> "At the Crossroads, a great suit of armour hides a small secret.";
+            case "Flukemarm" -> "Something beneath the Waterways feeds an entire brood.";
+            case "Galien" -> "A great warrior lies near a failed railway in Deepnest.";
+            case "God Tamer" -> "The Colosseum saves a rider and a beast for its last trial.";
+            case "Gorb" -> "The wind over the Howling Cliffs carries a single thought.";
+            case "Grey Prince Zote" -> "In a Dirtmouth cellar, devotion makes a hero taller.";
+            case "Gruz Mother" -> "A sleeping mother blocks a road at the foot of the Crossroads.";
+            case "Hive Knight" -> "Deep in the Hive, a silent throne still has a guard.";
+            case "The Hollow Knight" -> "Three seals. A black egg. A mindless wreck still bound in chains.";
+            case "Hornet Protector" -> "Follow a flash of scarlet through the leaves of Greenpath.";
+            case "Hornet Sentinel" -> "At Kingdom’s Edge, a familiar thread cuts through falling ash.";
+            case "Lost Kin" -> "An abandoned shell in the Basin still has a dream to share.";
+            case "Mantis Lords" -> "In the village below the mushrooms, bow before three thrones.";
+            case "Markoth" -> "A lone warrior meditates beyond the shadows at Kingdom’s Edge.";
+            case "Marmu" -> "In the Queen’s Gardens, a little guardian still waits for a lesson.";
+            case "Massive Moss Charger" -> "In Greenpath, watch for a hill that moves.";
+            case "Nightmare King Grimm" -> "In the troupe’s tent, a sleeping heart sets a faster rhythm.";
+            case "No Eyes" -> "The darkest sanctuary in Greenpath echoes with a lullaby.";
+            case "Nosk" -> "Beyond a warm pool in Deepnest, a familiar face leads the way.";
+            case "Oblobbles" -> "Two heavy wingspans darken the end of the second trial.";
+            case "The Radiance" -> "Behind the last dream, a forgotten sun still simmers.";
+            case "Soul Master" -> "High above the rainy City, a scholar refuses to let go.";
+            case "Soul Tyrant" -> "Even in sleep, the master of the Sanctum will not rest.";
+            case "Soul Warrior" -> "A blade guards the halls of the Soul Sanctum.";
+            case "Traitor Lord" -> "A banished lord took root among the Queen’s thorns.";
+            case "Troupe Master Grimm" -> "Dirtmouth has a new stage. Wait for the bow.";
+            case "Uumuu" -> "Something electric drifts between the shelves of the Archives.";
+            case "Vengefly King" -> "A cry for help hangs over a ledge in Greenpath.";
+            case "Watcher Knights" -> "In the City’s tallest watchtower, six shells wait in silence.";
+            case "White Defender" -> "A secret below the Waterways guards a dream of five knights.";
+            case "Xero" -> "In the Resting Grounds, an old grave remembers two blades.";
+            case "Zote the Mighty" -> "The Colosseum may have room for one more hero.";
+            default -> throw new IllegalArgumentException("No clue for " + name);
+        };
     }
 }

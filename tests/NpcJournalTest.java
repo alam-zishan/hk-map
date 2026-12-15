@@ -75,6 +75,8 @@ public final class NpcJournalTest {
                     .filter(e -> e.state() != State.UNKNOWN).count() == 1, key);
         }
         List<JournalEntry> rows = NpcJournal.npcs(all);
+        require(!ResidentInk.supports("???") && rows.stream().allMatch(e -> ResidentInk.supports(e.name())),
+                "Every known resident has an illustration");
         require(rows.size() == 39 && rows.stream().noneMatch(e -> e.name().equals("???"))
                 && rows.stream().map(JournalEntry::name).distinct().count() == 39, "Complete catalog");
     }

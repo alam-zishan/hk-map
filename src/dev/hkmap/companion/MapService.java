@@ -30,6 +30,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,7 +48,11 @@ public final class MapService extends Service {
     private final Runnable refresh = this::refresh;
     private Context displayContext;
     private WindowManager windows;
+    private FrameLayout window;
     private LinearLayout panel;
+    private JournalView journal;
+    private Button journalButton;
+    private String journalSession;
     private SharedPreferences preferences;
     private MapSession session;
     private TelemetryServer server;
@@ -117,7 +122,11 @@ public final class MapService extends Service {
     }
 
     private void buildPanel() {
+        window = new FrameLayout(displayContext);
         panel = new LinearLayout(displayContext);
+        window.addView(panel);
+        journal = new JournalView(displayContext, this::closeJournal);
+        window.addView(journal);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(new AtlasPaper(displayContext.getResources().getDisplayMetrics().density));
         panel.setPadding(dp(12), dp(8), dp(12), dp(17));
@@ -133,6 +142,13 @@ public final class MapService extends Service {
         title.setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
+        journalButton = button("Journal", () -> {
+            map.endGesture();
+            journal.open(map.frame);
+            if (journal.getVisibility() == View.VISIBLE) panel.setVisibility(View.INVISIBLE);
+        });
+        journalButton.setVisibility(View.GONE);
+        bar.addView(journalButton);
         worldButton = button("World", () -> map.toggleWorld());
         worldButton.setVisibility(View.GONE);
         bar.addView(worldButton);
@@ -175,6 +191,11 @@ public final class MapService extends Service {
         routeControls.addView(routeShade);
         routeControls.addView(routeChoice);
         routeControls.addView(previousLife);
+    }
+
+    private void closeJournal() {
+        journal.close();
+        panel.setVisibility(View.VISIBLE);
     }
 
     private Button button(String label, Runnable action) {
@@ -234,6 +255,13 @@ public final class MapService extends Service {
         map.track(newest);
         MapSession.VisibleMap view = session.visibleMap(now);
         boolean paused = view != null && view.paused();
+        MapSession.Frame active = view != null && view.pinned() ? view.frame() : null;
+        String live = active != null && active.nativeState() != null ? active.nativeState().key().session() : null;
+        if (!Objects.equals(journalSession, live)) {
+            journalSession = live;
+            journalButton.setVisibility(JournalSnapshot.liveSlot(live) > 0 ? View.VISIBLE : View.GONE);
+        }
+        journal.refresh(active);
         if (paused != (titleBeforePause != null)) {
             if (paused) {
                 titleBeforePause = title.getText();
@@ -279,7 +307,8 @@ public final class MapService extends Service {
         }
         if (!show) {
             map.endGesture();
-            windows.removeViewImmediate(panel);
+            closeJournal();
+            windows.removeViewImmediate(window);
             visible = false;
             return;
         }
@@ -290,7 +319,7 @@ public final class MapService extends Service {
                 PixelFormat.OPAQUE);
         layout.setTitle("HK Map");
         try {
-            windows.addView(panel, layout);
+            windows.addView(window, layout);
             visible = true;
         } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException unavailable) {
             stopSelf();
