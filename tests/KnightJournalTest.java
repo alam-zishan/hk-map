@@ -75,7 +75,7 @@ public final class KnightJournalTest {
                 + "\tCrystal_Peak\tMines_18\t0.3\t0.5\t0\t0\tLive_123_1\t51\t1\t1\t-\t-\t-";
         MapSession.Frame next = MapSession.Frame.parse(frame + "\t7\t9\t7\t2\t44\t66\t13\t33");
         KnightJournal.Status active = KnightJournal.status(save, next.vitals());
-        require(active.live() && active.vitals().equals(new KnightJournal.Vitals(7,9,7,2,44,66,13,33)),
+        require(active.live() && active.vitals().equals(new KnightJournal.Vitals(7,9,7,2,44,66,13,33,-1)),
                 "Active frame overrides the last save");
         require(active.nail().equals("Channelled Nail") && active.damage() == 13, "Saved Nail");
         require(MapSession.Frame.parse(frame.replace("HKMAP/4","HKMAP/3")).vitals() == null, "Old relay");
@@ -85,6 +85,13 @@ public final class KnightJournalTest {
                 throw new AssertionError("Invalid readings");
             } catch (IllegalArgumentException expected) {}
         }
+        var stash = Map.of("geo", "110", "fireballLevel", "2", "screamLevel", "1", "quakeLevel", "0");
+        var now = MapSession.Frame.parse(frame.replace("HKMAP/4", "HKMAP/5") + "\t7\t7\t7\t0\t55\t66\t11\t33\t29");
+        var status = KnightJournal.status(stash, now.vitals());
+        require(status.geo() == 29 && status.liveGeo() &&
+                status.spells().equals(List.of("Shade Soul","Howling Wraiths","")), "Live wallet and spells");
+        require(KnightJournal.status(stash, next.vitals()).geo() == 110 &&
+                !KnightJournal.status(stash, next.vitals()).liveGeo(), "Saved Geo on old relay");
         MapSession session = new MapSession();
         session.requestOpen();
         session.receive(next, 1);
@@ -94,7 +101,7 @@ public final class KnightJournalTest {
         require(session.visibleMap(1).frame().vitals().blue() == 2, "Initial Lifeblood");
         session.receive(MapSession.Frame.parse(frame + "\t7\t9\t7\t1\t55\t66\t11\t33"), 2);
         var updated = session.visibleMap(2).frame().vitals();
-        require(updated.equals(new KnightJournal.Vitals(7, 9, 7, 1, 55, 66, 11, 33)),
+        require(updated.equals(new KnightJournal.Vitals(7, 9, 7, 1, 55, 66, 11, 33, -1)),
                 "Stationary Knight still updates");
         session.disconnect();
         require(session.visibleMap(3).paused() && session.visibleMap(3).frame().vitals().equals(updated),

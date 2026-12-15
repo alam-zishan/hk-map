@@ -116,7 +116,7 @@ final class KnightJournal {
         return rows;
     }
 
-    record Vitals(int health, int maximum, int base, int blue, int soul, int capacity, int reserve, int storage) {
+    record Vitals(int health, int maximum, int base, int blue, int soul, int capacity, int reserve, int storage, int geo) {
         static Vitals parse(String[] fields) {
             int[] values = new int[8];
             for (int i = 0; i < values.length; i++) {
@@ -125,11 +125,15 @@ final class KnightJournal {
             }
             if (values[0] > 64 || values[1] > 64 || values[2] < 1 || values[2] > 32 || values[3] > 255
                     || values[5] == 0) throw new IllegalArgumentException("Invalid Knight capacity");
-            return new Vitals(values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7]);
+            int geo = fields.length == 25 ? Integer.parseInt(fields[24]) : -1;
+            if (fields.length == 25 && geo < 0) throw new IllegalArgumentException("Invalid Geo");
+            return new Vitals(values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7],geo);
         }
     }
 
-    record Status(Vitals vitals, boolean live, int tier, int damage) {
+    record Status(Vitals vitals, boolean live, int tier, int damage, int geo, List<String> spells) {
+        boolean liveGeo() { return vitals.geo() >= 0; }
+
         String nail() {
             return switch (tier) {
                 case 0 -> "Old Nail";
@@ -149,9 +153,22 @@ final class KnightJournal {
     private Status status(Vitals live) {
         Vitals vitals = live != null ? live : new Vitals(number("health"), number("maxHealth"),
                 number("maxHealthBase"), number("healthBlue"), number("MPCharge"), number("maxMP"),
-                number("MPReserve"), number("MPReserveMax"));
+                number("MPReserve"), number("MPReserveMax"), -1);
         int tier = number("nailSmithUpgrades");
-        return new Status(vitals, live != null, tier <= 4 ? tier : -1, number("nailDamage"));
+        return new Status(vitals, live != null, tier <= 4 ? tier : -1, number("nailDamage"),
+                live != null && live.geo() >= 0 ? live.geo() : number("geo"), List.of(
+                    spellName("fireballLevel", "Vengeful Spirit", "Shade Soul"),
+                    spellName("screamLevel", "Howling Wraiths", "Abyss Shriek"),
+                    spellName("quakeLevel", "Desolate Dive", "Descending Dark")));
+    }
+
+    private String spellName(String key, String base, String upgrade) {
+        return switch (number(key)) {
+            case 1 -> base;
+            case 2 -> upgrade;
+            case 0 -> "";
+            default -> "?";
+        };
     }
 
     private String playTime() {

@@ -42,8 +42,10 @@ capture_state:
     stp xzr, xzr, [sp, #80]
     str xzr, [sp, #96]
     str xzr, [sp, #128]
-    // The projector owns [0,48) and [64,136). Pack four status words
+    // The projector owns [0,32), [64,136) and [168,184). Pack five words
     // into the gap, adjacent to the existing layout for one atomic sample.
+    ldr w14, [x8, #0x60] // geo
+    str w14, [sp, #44]
     ldp w9, w15, [x8, #0x2c] // health, maxHealth
     ldp w12, w13, [x8, #0x34] // maxHealthBase, healthBlue
     bfi w15, w12, #8, #8
@@ -152,8 +154,8 @@ capture_log_state:
     bl capture_hexword
     ldr w14, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
     bl capture_hexword
-    add x9, sp, #48
-    mov w10, #18
+    add x9, sp, #44
+    mov w10, #19
 capture_layout:
     ldr w14, [x9], #4
     bl capture_hexword

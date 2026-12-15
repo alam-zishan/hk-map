@@ -311,10 +311,10 @@ bench_changed:
 .org 0x748
     stp x0, x1, [sp]
     stp x2, x3, [sp, #16]
-    str x30, [sp, #32]
+    str x30, [sp, #168]
     mov x5, xzr
     .word 0xa7000087 // Project live position.
-    str x0, [sp, #40]
+    str x0, [sp, #176]
     ldp x0, x1, [sp]
     ldp x2, x3, [sp, #16]
     add x4, sp, #64
@@ -325,7 +325,7 @@ bench_changed:
     fmov s1, wzr
     .word 0xa7000088 // Project one scene from scenesMapped.
 scan_done:
-    ldp x30, x0, [sp, #32]
+    ldp x30, x0, [sp, #168]
     ret
 
 .org 0x790

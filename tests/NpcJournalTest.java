@@ -9,6 +9,12 @@ import dev.hkmap.companion.JournalEntry.State;
 public final class NpcJournalTest {
     public static void main(String[] args) {
         testPrivacy();
+        var data = Map.of("metElderbug","true","openedMapperShop","true");
+        var hints = NpcJournal.npcs(data,true);
+        require(hints.stream().filter(e -> e.value().equals("Hint")).count()==38, "Hints cover strangers");
+        require(hints.stream().anyMatch(e -> e.name().equals("Iselda") && e.state()==State.INFO),
+                "An anonymous shop stays unconfirmed");
+        require(NpcJournal.npcs(data).stream().noneMatch(e -> e.name().equals("Iselda")), "Hints reset");
         testProgress();
         testNumbers();
         testCoverage();

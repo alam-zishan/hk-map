@@ -19,6 +19,7 @@ final class JournalArt extends View {
         canvas.save();
         canvas.scale(getWidth() / 64f, getHeight() / 64f);
         switch (page) {
+            case "Wildlife" -> CreatureInk.draw(canvas, name);
             case "Charms" -> CharmInk.draw(canvas, name);
             case "NPCs" -> new ResidentInk().draw(canvas, name);
             case "Bosses" -> BossInk.draw(canvas, name);

@@ -1,11 +1,11 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.6.0 build.
+See [current features and device checks](FEATURES.md) for the live 0.7.0 build.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
 The live map adds fading movement dots, room directions and a zoomable view of all owned areas.
-Tap **Journal** on a pinned map for live Knight health, Lifeblood, Soul and reserve. The [read-only save helper](agent-setup.md#start-the-field-journal) adds the Nail and base damage, Progress, abilities, inventory, charms, bosses, NPCs and area notes.
+Tap **Journal** on a pinned map for live Knight health, Lifeblood, Soul, reserve and Geo. The [read-only save helper](agent-setup.md#start-the-field-journal) adds the Nail and base damage, Progress, abilities, inventory, charms, bosses, NPCs and area notes.
 Update the add-on, relay and APK together for live stats.
 
 | Upper display | Lower display |
@@ -34,15 +34,15 @@ Hollow Knight game imagery belongs to its rights holders.
 | **Journal** | **Knight** shows the meters and equipped Nail. **Progress** shows Journey, grubs, Dreamers and Hunter’s Journal. Tap a list row to enlarge the illustration and read the notes. |
 | Top-left menu button | Hide or restore the journal sidebar. Atlas remembers your choice. |
 | **Map** at top right | Return to the map and current route. |
-| **Bosses** → **Info mode** | Show unconfirmed names and hints. The toggle resets when you leave the page. |
-| **World** and **Return** | Explore all charted areas or go back to the live area. Tap an area in World to zoom. |
-| Tap a room in the live area | Show a gold route to a selected point through known crossings. |
+| **Bosses** or **NPCs** → **Hints** | Show unconfirmed names and hints. The toggle resets when you leave the page. |
+| **World** and **Return** | Explore all charted areas or go back to the live area. Tap a name for the area guide, or tap terrain to zoom. |
+| Tap a room in the live area | Gold uses recorded crossings. Blue marks an estimated path. |
 | **Route to Shade** | Fit the route to the active Shade on screen. **Cancel** clears the route. |
 | Tap **Follow** | Zoom to twice the overview scale and keep the Knight centered. |
 | Drag with one finger | Move the pinned map. |
 | Pinch with two fingers | Zoom in or out around your fingers. |
 | Tap **Reset** | Return to the full area view from follow or manual zoom. |
-| Click L3 or tap **Unpin** | Restore the previous lower screen. |
+| Click L3 | Restore the previous lower screen. |
 
 The bottom map reads movement even when you release L1.
 Hollow Knight keeps its normal L1 action on the upper screen.
@@ -155,11 +155,13 @@ It reuses an image when the save session, area, and map revision match.
 Full and cropped views share the image and use the same coordinate transform for the dots and touch.
 The renderer draws no regional image for an unowned area and accepts routes only through rooms listed as visible.
 
+The top row has book, map, compass and fit icons for Journal, World, Follow and Reset. Hold a control for its label. The lower row has a crosshair to select a destination, a Shade icon, crossed arrows for alternatives and X to cancel.
+
 **Route here** selects the room under a tap and offers up to three paths through known, directed passages.
 **Route to Shade** appears when an active Shade is visible and the feed supplies a current position.
 **Previous life** shows the prior trail for the active image revision.
 A line connects the Knight to the destination. The line shortens as you move forward and grows back when you retrace your steps. The arrow and text indicate the next direction.
-The guide uses recorded room crossings and estimates turns from room bounds and artwork. Exact door locations remain unknown.
+The guide prefers recorded paths. Estimated routes use [directed room connections](features/route.md#companion-status). Turns are approximate and locks or missing abilities can block a suggested path.
 
 ## Regional demo
 
@@ -268,7 +270,7 @@ The optional [demo feed](tools/demo-feed.py) uses `HKMAP/1`.
 Its coordinates are fractions of an optional imported image, from the upper-left corner.
 It connects to the workstation's port 42681 when you set up an ADB forward to port 42681 on the Thor.
 
-With live readings, `HKMAP/4` adds eight decimal values to the `HKMAP/3` position record. [Protocol details](docs/architecture.md#3-carry-positions-and-images-to-android)
+For live stats, `HKMAP/4` adds eight decimal counters to `HKMAP/3`. Version `HKMAP/5` adds current Geo. [Protocol details](docs/architecture.md#3-carry-positions-and-images-to-android)
 The regional protocol sends a position record, then an image record for an owned area when its art is available.
 Its positions and room bounds use fractions of the full image from the upper-left corner.
 A dash pair means the player or Shade projection is unavailable.
@@ -277,6 +279,7 @@ After the layout records, the receiver reads exactly the declared number of PNG 
 A pinned regional map stays on the lower screen through room loads. If the feed disconnects or goes quiet for 1.5 seconds, the map dims and shows **Map paused**. It resumes automatically with the same save session. **Unpin** still works while paused.
 
 ```text
+HKMAP/5      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y  health  max_health  base_masks  lifeblood  soul  max_soul  reserve  max_reserve  geo
 HKMAP/4      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y  health  max_health  base_masks  lifeblood  soul  max_soul  reserve  max_reserve
 HKMAP/3      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y
 HKMAP/IMAGE  program_id  build_id  session  area  revision  png_bytes  room_count  passage_count

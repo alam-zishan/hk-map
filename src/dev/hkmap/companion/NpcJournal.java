@@ -198,16 +198,30 @@ final class NpcJournal {
     }
 
     static List<JournalEntry> npcs(Map<String, String> data) {
+        return npcs(data, false);
+    }
+
+    static List<JournalEntry> npcs(Map<String, String> data, boolean hints) {
         List<JournalEntry> known = new ArrayList<>();
         List<JournalEntry> unlocked = new ArrayList<>();
         List<JournalEntry> hidden = new ArrayList<>();
         for (Person person : PEOPLE) {
             JournalEntry entry = person.entry(data);
+            if (hints && (entry.state() == State.UNKNOWN || entry.state() == State.INFO)) {
+                int end = person.note.indexOf(". ");
+                String clue = end < 0 ? person.note : person.note.substring(0, end+1);
+                hidden.add(new JournalEntry(person.name, "Hint", clue, "Unconfirmed", entry.state()));
+                continue;
+            }
             switch (entry.state()) {
                 case INFO -> unlocked.add(entry);
                 case UNKNOWN -> hidden.add(entry);
                 default -> known.add(entry);
             }
+        }
+        if (hints) {
+            hidden.addAll(known);
+            return hidden;
         }
         known.addAll(unlocked);
         known.addAll(hidden);

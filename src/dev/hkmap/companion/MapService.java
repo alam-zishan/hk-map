@@ -12,7 +12,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -29,7 +28,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -51,7 +49,7 @@ public final class MapService extends Service {
     private FrameLayout window;
     private LinearLayout panel;
     private JournalView journal;
-    private Button journalButton;
+    private MapAction journalButton;
     private String journalSession;
     private SharedPreferences preferences;
     private MapSession session;
@@ -60,15 +58,15 @@ public final class MapService extends Service {
     private TextView title;
     private String titleArea;
     private TextView routeStatus;
-    private Button unpin;
-    private Button followView;
-    private Button resetView;
-    private Button mapMode;
-    private Button worldButton;
-    private Button routeHere;
-    private Button routeShade;
-    private Button routeChoice;
-    private Button previousLife;
+    private final RoomLinks links = new RoomLinks();
+    private MapAction followView;
+    private MapAction resetView;
+    private MapAction mapMode;
+    private MapAction worldButton;
+    private MapAction routeHere;
+    private MapAction routeShade;
+    private MapAction routeChoice;
+    private MapAction previousLife;
     private LinearLayout routeControls;
     private boolean visible;
     private CharSequence titleBeforePause;
@@ -125,7 +123,7 @@ public final class MapService extends Service {
         window = new FrameLayout(displayContext);
         panel = new LinearLayout(displayContext);
         window.addView(panel);
-        journal = new JournalView(displayContext, this::closeJournal);
+        journal = new JournalView(displayContext, this::closeJournal, () -> session.atlas());
         window.addView(journal);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(new AtlasPaper(displayContext.getResources().getDisplayMetrics().density));
@@ -142,11 +140,7 @@ public final class MapService extends Service {
         title.setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        journalButton = button("Journal", () -> {
-            map.endGesture();
-            journal.open(map.frame, titleBeforePause != null);
-            if (journal.getVisibility() == View.VISIBLE) panel.setVisibility(View.INVISIBLE);
-        });
+        journalButton = button("Journal", () -> openJournal(null));
         journalButton.setVisibility(View.GONE);
         bar.addView(journalButton);
         worldButton = button("World", () -> map.toggleWorld());
@@ -161,11 +155,11 @@ public final class MapService extends Service {
         resetView = button("Reset", () -> map.resetView());
         resetView.setVisibility(View.GONE);
         bar.addView(resetView);
-        unpin = button("Unpin", () -> {
-            session.unpin();
-            setWindowVisible(false);
-        });
-        bar.addView(unpin);
+        try {
+            links.load(getAssets().open("passages.txt"));
+        } catch (IOException missing) {
+            android.util.Log.w("HKMap", "Using recorded crossings only", missing);
+        }
 
         map = new MapImage();
         panel.addView(map, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -175,14 +169,15 @@ public final class MapService extends Service {
         routeStatus.setSingleLine();
         routeStatus.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         routeStatus.setVisibility(View.GONE);
-        routeStatus.setGravity(Gravity.CENTER);
-        routeStatus.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+        routeStatus.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        routeStatus.setTypeface(Typeface.create("serif", Typeface.NORMAL));
         routeStatus.setTextColor(0xffead7ae);
-        panel.addView(routeStatus);
         routeControls = new LinearLayout(displayContext);
         routeControls.setGravity(Gravity.CENTER);
         routeControls.setVisibility(View.GONE);
-        panel.addView(routeControls);
+        routeControls.setPadding(dp(31), 0, dp(31), 0);
+        panel.addView(routeControls, new LinearLayout.LayoutParams(-1,dp(45)));
+        routeControls.addView(routeStatus, new LinearLayout.LayoutParams(0,-1,1));
         routeHere = button("Route here", () -> map.chooseDestination());
         routeShade = button("Route to Shade", () -> map.chooseShade());
         routeChoice = button("Next route", () -> map.nextChoice());
@@ -193,32 +188,22 @@ public final class MapService extends Service {
         routeControls.addView(previousLife);
     }
 
+    private void openJournal(String area) {
+        map.endGesture();
+        journal.open(map.frame, titleBeforePause != null, area);
+        if (journal.getVisibility() == View.VISIBLE) panel.setVisibility(View.INVISIBLE);
+    }
+
     private void closeJournal() {
         journal.close();
         panel.setVisibility(View.VISIBLE);
     }
 
-    private Button button(String label, Runnable action) {
-        Button button = new Button(displayContext);
-        button.setText(label);
-        button.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-        button.setTextColor(0xffe5e7f2);
-        button.setSingleLine();
-        button.setTextSize(14);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setPadding(dp(9), dp(5), dp(9), dp(5));
-        GradientDrawable edge = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff242939, 0xff171b29});
-        edge.setCornerRadius(dp(18));
-        edge.setStroke(1, 0xff656b82);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x55cceeff), edge, null));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(38));
-        params.setMargins(dp(2), dp(3), dp(2), dp(3));
+    private MapAction button(String label, Runnable action) {
+        MapAction button = new MapAction(displayContext, label, action);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(46), dp(44));
+        params.setMargins(dp(2),0,dp(2),0);
         button.setLayoutParams(params);
-        button.setAllCaps(false);
-        button.setOnClickListener(view -> action.run());
         return button;
     }
 
@@ -272,7 +257,7 @@ public final class MapService extends Service {
                 titleBeforePause = null;
             }
             map.setAlpha(paused ? .55f : 1f);
-            for (Button button : List.of(worldButton, mapMode, followView, resetView,
+            for (MapAction button : List.of(worldButton, mapMode, followView, resetView,
                     routeHere, routeShade, routeChoice, previousLife)) {
                 button.setEnabled(!paused);
             }
@@ -283,7 +268,6 @@ public final class MapService extends Service {
                 titleArea = frame.area();
                 title.setText(MapSession.areaLabel(titleArea));
             }
-            unpin.setVisibility(view.pinned() ? View.VISIBLE : View.GONE);
             map.show(frame, preferences.getString(MapSession.imageKey(frame.area()), null), view.pinned());
         }
         boolean waiting = view == null && session.waitingToOpen();
@@ -295,7 +279,6 @@ public final class MapService extends Service {
         }
         if (waiting) {
             title.setText("HK Map Atlas");
-            unpin.setVisibility(View.VISIBLE);
         }
         setWindowVisible(view != null || waiting);
         handler.postDelayed(refresh, visible ? 16 : 55);
@@ -374,7 +357,7 @@ public final class MapService extends Service {
         private boolean pinned;
         private boolean cropped;
         private boolean picking;
-        private boolean routingToShade;
+        private boolean routingToShade, estimated;
         private boolean showHistory;
         private boolean attemptedDecode;
         private String destination;
@@ -605,44 +588,52 @@ public final class MapService extends Service {
         private void updateControls() {
             boolean ready = world == null && pinned && readyRegion();
             worldButton.setVisibility(pinned && readyRegion() && region.world() != null ? View.VISIBLE : View.GONE);
-            label(worldButton, world != null ? "Return" : atlasWorker == null ? "World" : "Drawing…");
+            worldButton.action(world != null ? "Return" : atlasWorker == null ? "World" : "Drawing…");
             boolean interactive = pinned && hasMapImage();
-            followView.setVisibility(interactive && world == null && !following ? View.VISIBLE : View.GONE);
+            followView.setVisibility(interactive && world == null ? View.VISIBLE : View.GONE);
+            followView.setSelected(following);
             followView.setEnabled(hasPlayerPosition());
             resetView.setVisibility(interactive ? View.VISIBLE : View.GONE);
             mapMode.setVisibility(ready && region.world() == null && region.rooms().containsKey(frame.room()) ? View.VISIBLE : View.GONE);
-            routeControls.setVisibility(ready && canNavigate() ? View.VISIBLE : View.GONE);
+            routeControls.setVisibility(world != null || (ready && canNavigate()) ? View.VISIBLE : View.GONE);
             routeHere.setVisibility(ready && canNavigate() ? View.VISIBLE : View.GONE);
             routeShade.setVisibility(ready && canNavigate() && !routingToShade && shadeVisible() ? View.VISIBLE : View.GONE);
             previousLife.setVisibility(ready && canNavigate() && shadeVisible()
                     && session.hasPreviousTrail(regionKey) ? View.VISIBLE : View.GONE);
             routeChoice.setVisibility(ready && (routes.size() > 1 || matches.size() > 1) ? View.VISIBLE : View.GONE);
-            label(mapMode, cropped ? "Full map" : "Crop");
-            label(previousLife, showHistory ? "Current life" : "Previous life");
-            label(routeHere, !matches.isEmpty() ? "Select room" : picking || destination != null ? "Cancel" : "Route here");
-            label(routeChoice, !matches.isEmpty() ? "Next room" : "Next route");
+            mapMode.action(cropped ? "Full map" : "Crop");
+            previousLife.action(showHistory ? "Current life" : "Previous life");
+            routeHere.action(!matches.isEmpty() ? "Select room" : picking || destination != null ? "Cancel" : "Route here");
+            routeChoice.action(!matches.isEmpty() ? "Next room" : "Next route");
 
+            previousLife.setSelected(showHistory);
             String status = hint;
             if (world != null) {
-                int count = world.size();
-                status = count + (count == 1 ? " area charted" : " areas charted") + "  ·  Tap an area or pinch";
+                status = "Tap a name for its guide    ·    Tap the map to zoom";
+                routeStatus.setGravity(Gravity.CENTER);
             } else if (!matches.isEmpty()) {
-                status = "Room " + (matchIndex + 1) + " of " + matches.size() + " · " + matches.get(matchIndex);
+                status = "Overlapping rooms   " + (matchIndex+1) + " / " + matches.size();
             } else if (picking) {
-                status = hint.isEmpty() ? "Tap a mapped room" : hint;
+                status = "Choose a destination";
             } else if (destination != null && canNavigate()) {
                 if (routes.isEmpty()) {
-                    status = routingToShade ? "No known route to your Shade" : "No known route to this room";
+                    status = "Pinned   ·   Missing a connection on this map";
                 } else {
                     List<String> route = routes.get(routeIndex);
-                    int crossings = route.size() - 1;
-                    status = crossings == 0 ? (routingToShade ? "Your Shade is in this room" : "Destination room reached")
-                            : (routingToShade ? "To your Shade" : "To selected room")
-                                    + "  ·  " + crossings + (crossings == 1 ? " room away" : " rooms away")
-                                    + (progress == null ? "" : "  ·  " + progress.direction());
+                    int crossings = route.size()-1;
+                    String label = routingToShade ? "Shade" : "Pin";
+                    status = label + "    ·    " + (crossings == 0 ? "This room" :
+                            crossings + (crossings == 1 ? " room" : " rooms"));
+                    if (estimated) status += "    ·    Estimated";
+                    if (crossings > 0 && progress != null) {
+                        status = progress.arrow() + "    " + status;
+                    }
                 }
             }
+            if (world == null) routeStatus.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             if (!status.contentEquals(routeStatus.getText())) {
+                routeStatus.setTextColor(world == null && destination != null && estimated
+                        && !routes.isEmpty() ? 0xffa6dfed : 0xffead7ae);
                 routeStatus.setText(status);
             }
             routeStatus.setVisibility((world != null || ready) && !status.isEmpty() ? View.VISIBLE : View.GONE);
@@ -735,7 +726,7 @@ public final class MapService extends Service {
         }
 
         private void calculateRoutes() {
-            routes = canNavigate() ? region.routes(frame.room(), destination) : List.of();
+            routes = canNavigate() ? links.routes(region, frame.room(), destination) : List.of();
             routeIndex = 0;
             rebuildGuide();
         }
@@ -744,6 +735,7 @@ public final class MapService extends Service {
             guide = null;
             progress = null;
             if (routes.isEmpty()) return;
+            estimated = RoomLinks.estimated(region, routes.get(routeIndex));
             RoomGuide geometry = new RoomGuide(bitmap.getWidth(), bitmap.getHeight(), bitmap::getPixel);
             guide = geometry.plan(region, routes.get(routeIndex), new RegionMap.Point(frame.x(), frame.y()),
                     routingToShade ? frame.nativeState().shade() : tapPoint);
@@ -904,12 +896,19 @@ public final class MapService extends Service {
                 case MotionEvent.ACTION_UP -> {
                     MapTouch start = touch;
                     endGesture();
-                    if (start != null && start.key().equals(regionKey) && start.viewport().equals(viewport)
+                    if (start != null && start.key().equals(regionKey) && (following || start.viewport().equals(viewport))
                             && Math.hypot(start.x() - event.getX(), start.y() - event.getY()) <= slop) {
-                        RegionMap.Point point = viewport.point(event.getX(), event.getY());
+                        RegionMap.Point point = start.viewport().point(event.getX(), event.getY());
+                        if (world != null) {
+                            String id = world.labelAt(event.getX(), event.getY(), dp(5));
+                            if (id != null) {
+                                openJournal(id);
+                                return true;
+                            }
+                        }
                         if (point != null) {
                             if (world != null) {
-                                WorldAtlas.Tile tile = world.hit(event.getX(), event.getY(), point);
+                                WorldAtlas.Tile tile = world.hit(point);
                                 if (tile != null) {
                                     title.setText(tile.name());
                                     RegionMap.Bounds art = tile.art();
@@ -926,10 +925,21 @@ public final class MapService extends Service {
                                 chooseShade();
                                 return true;
                             }
+                            double radius = dp(10) * bitmap.getWidth() /
+                                    (start.viewport().x(1) - start.viewport().x(0));
+                            RoomLinks.Selection hit = links.select(region, point, bitmap.getWidth(),
+                                    bitmap.getHeight(), radius, bitmap::getPixel);
+                            if (hit == null) {
+                                // A tap in the margins must not erase a working guide.
+                                if (destination == null && matches.isEmpty()) {
+                                    hint = "Choose a spot inside the outline";
+                                    updateControls();
+                                }
+                                return true;
+                            }
                             resetNavigation();
-                            tapPoint = point;
-                            matches = region.destinations(point);
-                            hint = matches.isEmpty() ? "Tap a mapped room" : "";
+                            tapPoint = hit.point();
+                            matches = hit.rooms();
                             matchIndex = 0;
                             if (matches.size() == 1) {
                                 setDestination(matches.get(0), false);
@@ -1101,6 +1111,12 @@ public final class MapService extends Service {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(2));
             if (progress != null) drawGuide(canvas);
+            else if (destination != null && !routingToShade && tapPoint != null) {
+                float px = (float) viewport.x(tapPoint.x()), py = (float) viewport.y(tapPoint.y());
+                paint.setColor(0xffffdc93);
+                canvas.drawCircle(px,py,dp(6),paint);
+                canvas.drawCircle(px,py,dp(1),paint);
+            }
             if (!matches.isEmpty()) {
                 drawRoom(canvas, matches.get(matchIndex), 0xfff9db9a);
             }
@@ -1151,7 +1167,7 @@ public final class MapService extends Service {
             gold.setColor(0xdf171320);
             gold.setStrokeWidth(dp(4));
             canvas.drawPath(line, gold);
-            gold.setColor(0xffffdc93);
+            gold.setColor(estimated ? 0xff9ce4f5 : 0xffffdc93);
             gold.setStrokeWidth(dp(2));
             canvas.drawPath(line, gold);
         }
