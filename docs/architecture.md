@@ -1,9 +1,10 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.4.2](../FEATURES.md) has three runtime components on the AYN Thor.
+[HK Map Atlas 0.5.0](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
+The journal reader supplies only requested numeric and boolean fields from the matching save.
 
 The [product design](product-design.md) explains the player experience and the alternatives we considered.
 
@@ -19,6 +20,8 @@ flowchart LR
         Controller["Odin Controller"]
         Relay["Go relay under Android shell"]
         App["Java companion"]
+        Save["Selected Eden user and slot"] -->|Read only| Journal["Journal reader under Android shell"]
+        Journal -->|Local socket| App
         Bottom["Lower display"]
         Game -->|"Gameplay"| Top
         Game -->|"Live state via UDP 42682"| Relay
@@ -164,6 +167,12 @@ Its Canvas view uses the same image-to-screen transform for the artwork, marker,
 Follow calculates that transform around the current marker on each position update.
 Unpin removes the overlay window and exposes the lower app underneath. [Session](../src/dev/hkmap/companion/MapSession.java) · [Display setup](../src/dev/hkmap/companion/SetupActivity.java) · [Renderer](../src/dev/hkmap/companion/MapService.java)
 
+## Field Journal
+
+The [launcher](../tools/start-journal.sh) selects one Eden user directory and the package UID. The [Go reader](../tools/journal/server_linux.go) listens on the Android abstract socket `hk-map-journal-<uid>`. It accepts only that UID. The [client](../src/dev/hkmap/companion/JournalReader.java) checks the peer is Android shell (UID 2000). No external service receives player data.
+
+While the journal is visible the app requests its field list for the slot in `Live_<timestamp>_<profile>` every five seconds on a background thread. The [reader](../tools/journal/read.go) checks file type, size, timestamps, slot and game version. It returns `HKJ1`, slot and modification time, one scalar per line, then a dot on its own line. The [parser](../src/dev/hkmap/companion/JournalSnapshot.java) bounds the response and rejects partial or duplicate fields. A session change drops the snapshot. The overlay keeps rendering the map underneath the journal, preserving the route and viewport.
+
 ## Requirements
 
 | Item | Required for the tested setup |
@@ -257,13 +266,14 @@ Open Hollow Knight in Eden and load a save in a supported area with the map and 
 Resume Eden if needed. When the map is unpinned, hold L1, click L3, then release L1.
 Walk or jump and verify that the lower marker updates.
 Check Follow, Reset, and L3 unpin.
-Restart the relay after a Thor reboot.
+Restart the relay and [journal reader](../agent-setup.md#start-the-field-journal) after a Thor reboot.
 Start HK Map again if its service has stopped.
 
 ## Verify and diagnose
 
 ```sh
 go test tools/live/relay.go tools/live/relay_test.go
+go test tools/journal/read.go tools/journal/read_test.go
 adb -s "$SERIAL" shell cat /data/local/tmp/hk-map-relay.log
 ```
 

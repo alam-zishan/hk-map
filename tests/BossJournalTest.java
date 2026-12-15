@@ -148,6 +148,19 @@ public final class BossJournalTest {
         int victories = 0;
         for (JournalEntry row : BossJournal.bosses(legacy)) if (row.state() == State.YES) victories++;
         check(victories == 40, "pre-Godmaster roster");
+        List<JournalEntry> available = BossJournal.switchBosses(legacy, false);
+        check(available.size() == 40 && available.stream().allMatch(row -> row.state() == State.YES),
+                "The supported Switch version has 40 fights");
+        check(BossJournal.switchBosses(Map.of(), false).size() == 40, "Availability does not depend on progress");
+        List<JournalEntry> clues = BossJournal.switchBosses(Map.of(), true);
+        check(clues.size() == 40 && clues.stream().map(JournalEntry::name).distinct().count() == 40
+                && clues.stream().allMatch(e -> e.state() == State.UNKNOWN && e.value().equals("Hint")
+                && e.detail().length() > 25), "Each clue names one fight without confirming it");
+        Map<String,String> progress = Map.of("killedInfectedKnight","true","foughtGrimm","true");
+        List<JournalEntry> annotated = BossJournal.switchBosses(progress, true);
+        List<JournalEntry> normal = BossJournal.switchBosses(progress, false);
+        check(annotated.subList(38,40).equals(normal.subList(0,2)), "Info mode preserves fights and wins");
+        for (JournalEntry hidden : normal.subList(2,40)) checkHidden(hidden);
 
         data.keySet().removeIf(key -> !key.endsWith(".completedTier2"));
         check(data.size() == 44, "statue count");
