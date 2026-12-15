@@ -75,3 +75,9 @@ Values can lag behind play until the next save. Missing data stays unknown. One 
 [BossJournal.bosses](src/dev/hkmap/companion/BossJournal.java#L215) groups 47 fights by victory, encounter or `???`. A room visit or unlocked arena reveals nothing. Switch 1.3.2.9 has 40 of these fights. The seven Godmaster entries stay hidden on that patch. Only two dream fights store win counts. Attempts, falls and times remain unknown. [Save fields](src/dev/hkmap/companion/BossJournal.java#L202) · [Decision rules](src/dev/hkmap/companion/BossJournal.java#L233) · [Evidence and limits, includes spoilers](features/boss-journal.md)
 
 **Automated.** Java 17 [BossJournalTest.main](tests/BossJournalTest.java#L13) passed for 47 entries, 44 Hall of Gods statues and 222 save keys. **Offline.** One read-only Switch save yielded 12 victories and 35 hidden entries. **Device.** Fight triggers and profile changes still need live checks.
+
+## NPC journal
+
+[NpcJournal.npcs](src/dev/hkmap/companion/NpcJournal.java#L200) lists known residents and travellers first. [The catalog](src/dev/hkmap/companion/NpcJournal.java#L62) covers 39 entries across both game modes. Open shops can appear anonymously. Unconfirmed people stay behind `???`. Locations are general clues. They do not track movement. [Sources and limits](features/npc-journal.md).
+
+**Local checks.** Java 17 tests passed for [privacy and order](tests/NpcJournalTest.java#L18), [milestones](tests/NpcJournalTest.java#L37), [numeric limits](tests/NpcJournalTest.java#L50) and [all 72 fields](tests/NpcJournalTest.java#L65). Field types matched one Switch sample. Live interaction updates still need a device check.
