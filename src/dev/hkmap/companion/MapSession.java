@@ -30,11 +30,12 @@ final class MapSession {
     }
 
     record Frame(String area, String room, double x, double y, boolean l1, boolean l3,
-                 boolean roomCoordinates, NativeState nativeState) {
+                 boolean roomCoordinates, NativeState nativeState, KnightJournal.Vitals vitals) {
         static Frame parse(String line) {
             String[] fields = line.split("\t", -1);
-            boolean regional = fields[0].equals("HKMAP/3");
-            if (fields.length != (regional ? 16 : 9)
+            boolean status = fields[0].equals("HKMAP/4");
+            boolean regional = status || fields[0].equals("HKMAP/3");
+            if (fields.length != (status ? 24 : regional ? 16 : 9)
                     || !(regional || fields[0].equals("HKMAP/1") || fields[0].equals("HKMAP/2"))
                     || !matchesGame(fields[1], fields[2])
                     || !validArea(fields[3]) || !validArea(fields[4])) {
@@ -61,7 +62,7 @@ final class MapSession {
                 nativeState = new NativeState(key, owned, life, shadeRoom, shade);
             }
             return new Frame(fields[3], fields[4], x, y, button(fields[7]), button(fields[8]),
-                    roomCoordinates, nativeState);
+                    roomCoordinates, nativeState, status ? KnightJournal.Vitals.parse(fields) : null);
         }
 
         private static double coordinate(String value, boolean roomCoordinates) {

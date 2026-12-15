@@ -242,3 +242,30 @@ func TestRecordedCrossing(t *testing.T) {
 		}
 	}
 }
+
+func TestVitals(t *testing.T) {
+	row := strings.Fields("00000020 Crystal_Peak Mines_18 00000001 00000051 1 3f000000 3f000000 0000000e 000000a0 00000001 " +
+		"00020709 002c0042 0000000d 00000021 " +
+		"3f000000 3f000000 3d800000 3e000000 00000000 00000000 00000000 00000000 3f800000 3f800000 " +
+		"00000007 00000001 00000000 00000000 00000009 3f000000 3f000000 3d800000 3e000000 00000000 00000000 Mines_23 Mines_23")
+	s, ok := parseMapSnapshot(row)
+	if !ok || s.vitals != (vitals{7, 9, 7, 2, 44, 66, 13, 33}) || s.tile != 9 || s.obs.shade != "Mines_23" || s.obs.dead {
+		t.Fatal(s)
+	}
+	var output bytes.Buffer
+	if err := sendSnapshot(&output, "Live_1_1", s, buttons{}); err != nil || !strings.HasPrefix(output.String(), "HKMAP/4\t") ||
+		!strings.HasSuffix(output.String(), "\t7\t9\t7\t2\t44\t66\t13\t33\n") {
+		t.Fatal(output.String(), err)
+	}
+	row[25] = "00000000"
+	if s, ok := parseMapSnapshot(row); !ok || !s.obs.dead || s.vitals.health != 0 {
+		t.Fatal("zero HP must register")
+	}
+	row[12] = "ffffffff"
+	if s, ok := parseMapSnapshot(row); !ok || s.vitals != (vitals{}) || s.tile != 9 {
+		t.Fatal("bad status must not break routing")
+	}
+	if _, ok := parseMapSnapshot(row[:37]); ok {
+		t.Fatal("truncated sample")
+	}
+}

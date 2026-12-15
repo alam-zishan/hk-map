@@ -144,7 +144,7 @@ public final class MapService extends Service {
 
         journalButton = button("Journal", () -> {
             map.endGesture();
-            journal.open(map.frame);
+            journal.open(map.frame, titleBeforePause != null);
             if (journal.getVisibility() == View.VISIBLE) panel.setVisibility(View.INVISIBLE);
         });
         journalButton.setVisibility(View.GONE);
@@ -261,7 +261,7 @@ public final class MapService extends Service {
             journalSession = live;
             journalButton.setVisibility(JournalSnapshot.liveSlot(live) > 0 ? View.VISIBLE : View.GONE);
         }
-        journal.refresh(active);
+        journal.refresh(active, paused);
         if (paused != (titleBeforePause != null)) {
             if (paused) {
                 titleBeforePause = title.getText();
@@ -343,7 +343,7 @@ public final class MapService extends Service {
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF bounds = new RectF();
-        private final Path knightHead = createKnightHead();
+        private final Path knightHead = KnightPanel.faceShape();
         private final ArrayDeque<Point> visited = new ArrayDeque<>();
         private final LinkedHashMap<RegionMap.Key, AreaImage> bitmaps = new LinkedHashMap<>(4, 0.75f, true);
         private Bitmap bitmap;
@@ -1233,21 +1233,6 @@ public final class MapService extends Service {
             paint.setTextSize(dp(13));
             paint.setTextAlign(Paint.Align.LEFT);
             canvas.drawText("Current room route", dp(10), getHeight() - dp(10), paint);
-        }
-
-        private static Path createKnightHead() {
-            Path head = new Path();
-            head.moveTo(-7, 0);
-            head.cubicTo(-11, -4, -7, -9, -3, -9);
-            head.cubicTo(-6, -7, -7, -2, -4, -2);
-            head.quadTo(0, -1, 4, -2);
-            head.cubicTo(7, -2, 6, -7, 3, -9);
-            head.cubicTo(7, -9, 11, -4, 7, 0);
-            head.cubicTo(6, 2, 7, 6, 5, 7.5f);
-            head.quadTo(0, 10, -5, 7.5f);
-            head.cubicTo(-7, 6, -6, 2, -7, 0);
-            head.close();
-            return head;
         }
 
         private void drawMarker(Canvas canvas, float x, float y) {

@@ -28,6 +28,21 @@ final class JournalGlyph extends View {
         pen.setStrokeWidth(1.5f);
         pen.setColor(ink);
         switch (mark) {
+            case "Collapse", "Expand" -> {
+                c.drawRoundRect(-12,-10,12,10,3,3,pen);
+                c.drawLine(-5,-9,-5,9,pen);
+                int direction = mark.equals("Collapse") ? -1 : 1;
+                c.drawLine(3-2*direction,-4,3+2*direction,0,pen);
+                c.drawLine(3+2*direction,0,3-2*direction,4,pen);
+            }
+            case "Progress" -> {
+                c.drawCircle(0,0,11,pen);
+                c.drawCircle(0,0,7,pen);
+                c.drawCircle(0,0,2,pen);
+                c.drawLine(0,0,9,-10,pen);
+                c.drawLine(9,-10,9,-13,pen);
+                c.drawLine(9,-10,12,-10,pen);
+            }
             case "Knight" -> {
                 c.drawOval(-8, -11, 8, 10, pen);
                 c.drawLine(0, -6, 0, 12, pen);

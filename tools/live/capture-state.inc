@@ -42,7 +42,17 @@ capture_state:
     stp xzr, xzr, [sp, #80]
     str xzr, [sp, #96]
     str xzr, [sp, #128]
-    ldr w9, [x8, #0x2c] // health
+    // The projector owns [0,48) and [64,136). Pack four status words
+    // into the gap, adjacent to the existing layout for one atomic sample.
+    ldp w9, w15, [x8, #0x2c] // health, maxHealth
+    ldp w12, w13, [x8, #0x34] // maxHealthBase, healthBlue
+    bfi w15, w12, #8, #8
+    bfi w15, w13, #16, #8
+    ldp w12, w13, [x8, #0x64] // maxMP, MPCharge
+    bfi w12, w13, #16, #16
+    ldp w13, w17, [x8, #0x6c] // MPReserve, MPReserveMax
+    stp w15, w12, [sp, #48]
+    stp w13, w17, [sp, #56]
     ldrb w14, [x8, #0x74] // soulLimited
     stp w9, w14, [sp, #104]
     ldr x9, [x8, #0xf0] // shadeMapPos.xy
@@ -142,8 +152,8 @@ capture_log_state:
     bl capture_hexword
     ldr w14, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
     bl capture_hexword
-    add x9, sp, #64
-    mov w10, #14
+    add x9, sp, #48
+    mov w10, #18
 capture_layout:
     ldr w14, [x9], #4
     bl capture_hexword
