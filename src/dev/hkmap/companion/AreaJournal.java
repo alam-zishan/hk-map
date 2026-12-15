@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import dev.hkmap.companion.JournalEntry.State;
 
@@ -156,30 +157,51 @@ final class AreaJournal {
         return keys;
     }
 
-    static List<JournalEntry> areas(Map<String, String> data, String currentArea) {
-        List<JournalEntry> rows = new ArrayList<>();
-        int hidden = 0;
-        for (Area area : AREAS) {
-            boolean current = area.id.equals(currentArea);
-            boolean mapped = "true".equals(data.get(area.map));
-            if (!current && !mapped) {
-                hidden++;
-                continue;
-            }
-            String value = current ? (mapped ? "Here · mapped" : "Here") : "Mapped";
-            int index = current ? 0 : rows.size();
-            rows.add(index++, new JournalEntry("Area guide", value, area.note, area.name,
-                    mapped ? State.YES : State.SEEN));
-            for (Creature creature : area.creatures) {
-                boolean defeated = creature.flag != null && "true".equals(data.get(creature.flag));
-                rows.add(index++, new JournalEntry(creature.name, defeated ? "Defeated" : "Wildlife",
-                        creature.note, area.name, defeated ? State.YES : State.INFO));
-            }
-        }
-        if (hidden > 0) {
-            rows.add(new JournalEntry("Uncharted", hidden + (hidden == 1 ? " area" : " areas"),
-                    "Visit an area or find its map to reveal its field notes.", "Hallownest", State.UNKNOWN));
-        }
-        return rows;
+    record Guide(String id, String name, boolean here, boolean mapped, String summary,
+                 List<JournalEntry> wildlife, List<JournalEntry> bosses) {}
+
+    // Use map roots, not sub-area titles. No hidden boss names leave the journal.
+    private static String root(String boss) {
+        return switch (boss) {
+            case "Grey Prince Zote", "Troupe Master Grimm", "Nightmare King Grimm" -> "Dirtmouth";
+            case "False Knight", "Failed Champion", "Gruz Mother", "Brooding Mawlek",
+                    "The Hollow Knight", "The Radiance" -> "Forgotten_Crossroads";
+            case "No Eyes", "Hornet Protector", "Massive Moss Charger", "Vengefly King" -> "Greenpath";
+            case "Uumuu" -> "Fog_Canyon";
+            case "Mantis Lords", "Elder Hu" -> "Fungal_Wastes";
+            case "Soul Master", "Soul Tyrant", "Soul Warrior", "Watcher Knights", "The Collector" -> "City_of_Tears";
+            case "Dung Defender", "White Defender", "Flukemarm" -> "Royal_Waterways";
+            case "Crystal Guardian", "Enraged Guardian" -> "Crystal_Peak";
+            case "Xero" -> "Resting_Grounds";
+            case "Gorb" -> "Howling_Cliffs";
+            case "Nosk", "Galien" -> "Deepnest";
+            case "Broken Vessel", "Lost Kin" -> "Ancient_Basin";
+            case "Hornet Sentinel", "Markoth", "God Tamer", "Hive Knight", "Oblobbles",
+                    "Zote the Mighty" -> "Kingdoms_Edge";
+            case "Marmu", "Traitor Lord" -> "Queens_Gardens";
+            default -> "";
+        };
     }
+
+    static List<Guide> guides(Map<String,String> data, String here, Set<String> captured) {
+        var bosses = BossJournal.switchBosses(data, false);
+        List<Guide> guides = new ArrayList<>();
+        for (Area a : AREAS) {
+            boolean current = a.id.equals(here);
+            boolean mapped = captured.contains(a.id) || "true".equals(data.get(a.map));
+            if (!current && !mapped) continue;
+            List<JournalEntry> wildlife = new ArrayList<>();
+            for (Creature creature : a.creatures) {
+                boolean defeated = creature.flag != null && "true".equals(data.get(creature.flag));
+                String status = creature.flag == null ? "Field note" : defeated ? "Defeated" : "Unconfirmed";
+                wildlife.add(new JournalEntry(creature.name, status, creature.note, a.name,
+                        defeated ? State.YES : State.INFO));
+            }
+            var fights = bosses.stream().filter(row -> a.id.equals(root(row.name()))).collect(Collectors.toUnmodifiableList());
+            guides.add(current ? 0 : guides.size(), new Guide(a.id, a.name, current, mapped,
+                    a.note, List.copyOf(wildlife), fights));
+        }
+        return List.copyOf(guides);
+    }
+
 }

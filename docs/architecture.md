@@ -1,6 +1,6 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.6.0](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
+[HK Map Atlas 0.7.0](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
@@ -114,15 +114,15 @@ The owned field is `1` or `0`.
 HKMAP-CAPTURE/1 frame area room profile revision owned u v zone root_offset save_generation
 ```
 
-Atlas 0.6.0 appends 27 fields after `save_generation`. The first 25 are eight-digit hex words. The final two are scene names or `-`. The relay also reads the earlier 23-field extension, which omits the first four words.
+Atlas 0.7.0 appends 28 fields after `save_generation`. The first 26 are eight-digit hex words. The final two are scene names or `-`. The relay also reads the 27-field extension without Geo and the earlier 23-field extension without any of the five leading words.
 
 ```text
-mask_counts soul_counts reserve max_reserve
+geo mask_counts soul_counts reserve max_reserve
 origin_x origin_y dx dy area_x area_y room_x room_y half_width half_height health soul_limited shade_x shade_y
 tile_slot tile_origin_x tile_origin_y tile_dx tile_dy tile_area_x tile_area_y shade_scene mapped_scene
 ```
 
-[Capture](../tools/live/capture-state.inc#L47) reads all eight counters in one position sample. In `mask_counts`, bytes 0, 1 and 2 from least significant to most significant hold maximum health, base masks and Lifeblood. The low and high halves of `soul_counts` hold Soul capacity and current Soul. Two separate words hold reserve and its capacity. Current health is already present in the layout for life tracking. These four extra words add 36 bytes to the guest message. With the existing name bounds the record fits in 512 bytes.
+[Capture](../tools/live/capture-state.inc#L47) reads Geo from `playerData + 0x60` before the eight counters in the same position sample. The projector saves its return address and result at offsets 168 and 176, leaving 44 through 63 for the five words. In `mask_counts`, bytes 0, 1 and 2 from least significant to most significant hold maximum health, base masks and Lifeblood. The low and high halves of `soul_counts` hold Soul capacity and current Soul. Two separate words hold reserve and its capacity. Current health is already present in the layout for life tracking. These five extra words add 45 bytes to the guest message. With the existing name bounds the record fits in 512 bytes.
 
 The private camera calibration maps the active area's local coordinates into its PNG. Background tiles carry their own calibration and area position. One mapped room is sampled per position update. [Projection](../tools/live/project.c) · [State](../tools/live/capture-state.inc)
 
@@ -130,6 +130,7 @@ The native TCP frame has tab-separated fields.
 The image header also contains the byte count of the PNG that follows it.
 
 ```text
+HKMAP/5      program_id build_id area room u v l1 l3 session revision owned life shade_room shade_u shade_v health max_health base_masks lifeblood soul max_soul reserve max_reserve geo
 HKMAP/4      program_id build_id area room u v l1 l3 session revision owned life shade_room shade_u shade_v health max_health base_masks lifeblood soul max_soul reserve max_reserve
 HKMAP/3      program_id build_id area room u v l1 l3 session revision owned life shade_room shade_u shade_v
 HKMAP/IMAGE  program_id build_id session area revision png_bytes room_count passage_count
@@ -137,7 +138,7 @@ HKMAP/LAYOUT program_id build_id session area revision 0 room_count passage_coun
 HKMAP/TILE   program_id build_id session area revision png_bytes 0 0 left top right bottom
 ```
 
-[The relay](../tools/live/relay.go#L109) sends `HKMAP/4` with eight trailing decimal counters when the sample is valid. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L34) accepts both. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
+[The relay](../tools/live/relay.go#L109) sends `HKMAP/5` with nine trailing decimal counters, ending in Geo. Without valid Geo, `HKMAP/4` supplies eight counters. Missing or invalid status words leave the map on `HKMAP/3`. The [receiver](../src/dev/hkmap/companion/MapSession.java#L34) accepts all three. Update the APK and relay before starting the new patch. Earlier receivers cannot parse the longer record.
 
 `u` and `v` carry the projected position or a pair of dashes.
 The live image arrives first. Layout records update its world rectangle, mapped room rectangles and directed passages without retransmitting pixels.
@@ -166,7 +167,7 @@ The relay clears these records at a session change.
 The app caches two decoded area images at about 7.91 MiB each.
 World decodes on a worker thread, trims detached Quick Map lettering on a copy and draws cropped tiles at their native positions.
 Screen-space area labels avoid each other and the two markers. The original area PNG remains intact. [World rendering](../src/dev/hkmap/companion/WorldAtlas.java)
-Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. Each position update projects onto the current room’s segments. The app keeps the original points so backtracking reveals the path again. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
+Room guidance follows a directed graph. The [planner](../src/dev/hkmap/companion/RoomLinks.java#L34) prefers walked paths. Estimated paths can use additional standard exits if both endpoints are mapped in this area. Labels open an area guide by root ID and terrain taps still zoom. The drawing estimates turns from artwork after the room sequence is known. Each position update projects onto the current room’s segments. The app keeps the original points so backtracking reveals the path again. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
 
 While the map is visible, the app checks for updates about every 16 milliseconds.
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.
@@ -175,7 +176,7 @@ Unpin removes the overlay window and exposes the lower app underneath. [Session]
 
 ## Field Journal
 
-[Knight](../src/dev/hkmap/companion/KnightPanel.java#L85) renders the active frame’s health and Soul values, including Lifeblood and reserve. The [journal](../src/dev/hkmap/companion/JournalView.java#L156) updates the meters when readings or pause state change, including while stationary. A stalled feed labels the held values **Paused**. A legacy feed shows the saved set under **Last save**. Live values still work without the reader. [Progress](../src/dev/hkmap/companion/KnightJournal.java#L79), Nail tier and base damage come from the last save. Only the sidebar preference persists across journal sessions on disk.
+[Knight](../src/dev/hkmap/companion/KnightPanel.java#L86) renders the active frame’s health and Soul values, including Lifeblood and reserve, plus live Geo. The [journal](../src/dev/hkmap/companion/JournalView.java#L165) updates the meters when readings or pause state change, including while stationary. A stalled feed labels the held values **Paused**. A legacy feed shows the saved set under **Last save**. Live values still work without the reader. [Progress](../src/dev/hkmap/companion/KnightJournal.java#L79), Nail tier, spell tiers and base damage come from the last save. Only the sidebar preference persists across journal sessions on disk.
 
 The [launcher](../tools/start-journal.sh) selects one Eden user directory and the package UID. The [Go reader](../tools/journal/server_linux.go) listens on the Android abstract socket `hk-map-journal-<uid>`. It accepts only that UID. The [client](../src/dev/hkmap/companion/JournalReader.java) checks the peer is Android shell (UID 2000). No external service receives player data.
 

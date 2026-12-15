@@ -2,7 +2,9 @@
 
 [NpcJournal.npcs](../src/dev/hkmap/companion/NpcJournal.java#L200) orders 39 entries by known people, unlocked services and unconfirmed encounters. [Person.entry](../src/dev/hkmap/companion/NpcJournal.java#L47) uses the first supported milestone in each row. A meeting or conversation shows **Met**. A rescue, gift, lesson or exchange shows the recorded milestone. The notes describe roles and familiar locations. They do not track movement. The catalog omits later outcomes and boss identities tied to future fights.
 
-An open map shop or general store can show **Open** with the keeper's name hidden. All other unconfirmed rows share the same name, description and group. Room visits, rescued grubs, open stations and tents alone cannot identify a character. An unconfirmed entry may represent an interaction the save does not record. The list includes both game modes, so a single save cannot reveal everyone.
+With [Hints](../src/dev/hkmap/companion/NpcJournal.java#L204) on, strangers appear first with a name and a clue. The app leaves portraits hidden and excludes anonymous services and hints from the confirmed count. On the Thor the count stayed at 20/39. Leaving the page resets Hints.
+
+With hints off, an open map shop or general store can show **Open** with the keeper's name hidden. All other unconfirmed rows share the same name, description and group. Room visits, rescued grubs, open stations and tents alone cannot identify a character. An unconfirmed entry may represent an interaction the save does not record. The list includes both game modes, so a single save cannot reveal everyone.
 
 ## Evidence and sources
 

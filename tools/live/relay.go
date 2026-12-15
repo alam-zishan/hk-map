@@ -125,6 +125,8 @@ func readVitals(fields []string) vitals {
 }
 
 type mapSnapshot struct {
+	geo       uint32
+	hasGeo    bool
 	vitals    vitals
 	tile      uint32
 	placement rect
@@ -150,7 +152,7 @@ func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
 }
 
 func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
-	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11 && len(fields) != 34 && len(fields) != 38) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
+	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11 && len(fields) != 34 && len(fields) != 38 && len(fields) != 39) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
 		(fields[5] != "0" && fields[5] != "1") {
 		return mapSnapshot{}, false
 	}
@@ -172,7 +174,12 @@ func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
 	}
 	if len(fields) >= 34 {
 		layout := fields[11:]
-		if len(fields) == 38 {
+		if len(fields) == 39 {
+			geo, valid := hexWord(layout[0])
+			snapshot.geo, snapshot.hasGeo = geo, valid && geo <= 0x7fffffff
+			layout = layout[1:]
+		}
+		if len(fields) >= 38 {
 			snapshot.vitals = readVitals(layout)
 			layout = layout[4:]
 		}
@@ -850,6 +857,10 @@ func sendSnapshot(output io.Writer, session string, mapState mapSnapshot, button
 	if v := mapState.vitals; v != (vitals{}) {
 		version = "HKMAP/4"
 		extra = fmt.Sprintf("\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", v.health, v.maxHealth, v.base, v.blue, v.soul, v.maxSoul, v.reserve, v.maxReserve)
+		if mapState.hasGeo {
+			version = "HKMAP/5"
+			extra += fmt.Sprintf("\t%d", mapState.geo)
+		}
 	}
 	_, err := fmt.Fprintf(output, "%s\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t%d\t%s%s\n",
 		version, gameHeader, mapState.area, mapState.room, mapState.u, mapState.v, flag(buttons.l1), flag(buttons.l3),
