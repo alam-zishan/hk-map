@@ -8,9 +8,9 @@ The [roster](../src/dev/hkmap/companion/BossJournal.java#L54) covers [47 fights 
 
 Switch 1.3.2.9 predates [Godmaster 1.4.2.4](https://hollowknight.wiki/w/Godmaster). Forty fights are available on that patch. The [Switch roster](../src/dev/hkmap/companion/BossJournal.java#L220) leaves the other seven out of the list and progress count. They are Brothers Oro & Mato, Paintmaster Sheo, Great Nailsage Sly, Pure Vessel, Sisters of Battle, Winged Nosk and Absolute Radiance.
 
-## Info mode
+## Hints
 
-By default every unconfirmed entry has the same closed-eye symbol and `???` label. **Info mode** moves unconfirmed entries to the top and offers a [short clue](../src/dev/hkmap/companion/BossJournal.java#L283) for each name. Portraits stay hidden. Leaving Bosses resets the toggle. [Tests](../tests/BossJournalTest.java#L155) check every clue and confirm the same results in both modes.
+By default every unconfirmed entry has the same closed-eye symbol and `???` label. **Hints** moves unconfirmed entries to the top and offers a [short clue](../src/dev/hkmap/companion/BossJournal.java#L283) for each name. Portraits stay hidden. Leaving Bosses resets the toggle. [Tests](../tests/BossJournalTest.java#L155) check every clue and confirm the same results in both modes.
 
 ## Reading a save
 

@@ -7,7 +7,7 @@ import java.util.function.IntBinaryOperator;
 import dev.hkmap.companion.RegionMap.Bounds;
 import dev.hkmap.companion.RegionMap.Point;
 
-/** Draw a schematic guide only for confirmed room sequences. Sprite rectangles can
+/** Draw a schematic guide for a supplied room sequence. Sprite rectangles can
  * include empty space, especially when a tall shaft opens onto a high walkway.
  * Estimate the shared edge from the artwork, never infer connectivity from ink. */
 final class RoomGuide {
@@ -77,6 +77,11 @@ final class RoomGuide {
 
     // The next index is a view into an intact plan. It can move backwards too.
     record Progress(int next, double dx, double dy) {
+        String arrow() {
+            if (dx == 0 && dy == 0) return "◇";
+            return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "→" : "←") : (dy > 0 ? "↓" : "↑");
+        }
+
         String direction() {
             if (dx == 0 && dy == 0) return "At exit";
             return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "Head right →" : "Head left ←")
@@ -135,7 +140,7 @@ final class RoomGuide {
                 b = door.point();
                 if (i == 1) through = door.direction();
             }
-            Point elbow = null;
+            Point elbow = null, second = null;
             double best = cost(a, b);
             for (Point corner : List.of(new Point(a.x(), b.y()), new Point(b.x(), a.y()))) {
                 double score = cost(a, corner) + cost(corner, b) + 3;
@@ -144,10 +149,34 @@ final class RoomGuide {
                     elbow = corner;
                 }
             }
-            // Small offsets in the wall art can produce a tiny turn at an
-            // otherwise straight door. Keep the approach direction in that case.
-            if (elbow != null && Math.min(Math.abs(a.x() - b.x()) * width,
-                    Math.abs(a.y() - b.y()) * height) > tolerance(height)) points.add(elbow);
+            // A shaft can have its entrance and exit on opposite sides.
+            // If even the best single bend cuts through a wall, try moving
+            // the middle leg across the shaft. Bound work per room on tap.
+            double dx = Math.abs(a.x()-b.x())*width, dy = Math.abs(a.y()-b.y())*height;
+            double radius = tolerance(height);
+            if (Math.min(dx,dy) > radius) {
+                if (best > (dx+dy)*.5 + 25) {
+                    for (int axis = 0; axis < 2; axis++) {
+                        double span = axis==0 ? dx : dy;
+                        int steps = Math.min(28, (int)Math.ceil(span/4));
+                        for (int j=1; j<steps; j++) {
+                            double t = j/(double)steps;
+                            if (Math.min(t,1-t)*span <= radius) continue;
+                            double x = a.x()+t*(b.x()-a.x()), y = a.y()+t*(b.y()-a.y());
+                            Point first = axis==0 ? new Point(x,a.y()) : new Point(a.x(),y);
+                            Point last = axis==0 ? new Point(x,b.y()) : new Point(b.x(),y);
+                            double score = cost(a,first)+cost(first,last)+cost(last,b)+12;
+                            if (score < best) {
+                                best = score;
+                                elbow = first;
+                                second = last;
+                            }
+                        }
+                    }
+                }
+                if (elbow != null) points.add(elbow);
+                if (second != null) points.add(second);
+            }
             points.add(b);
             if (i == 1) exit = points.size() - 1;
         }

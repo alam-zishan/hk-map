@@ -33,9 +33,10 @@ final class MapSession {
                  boolean roomCoordinates, NativeState nativeState, KnightJournal.Vitals vitals) {
         static Frame parse(String line) {
             String[] fields = line.split("\t", -1);
-            boolean status = fields[0].equals("HKMAP/4");
+            boolean geo = fields[0].equals("HKMAP/5");
+            boolean status = geo || fields[0].equals("HKMAP/4");
             boolean regional = status || fields[0].equals("HKMAP/3");
-            if (fields.length != (status ? 24 : regional ? 16 : 9)
+            if (fields.length != (geo ? 25 : status ? 24 : regional ? 16 : 9)
                     || !(regional || fields[0].equals("HKMAP/1") || fields[0].equals("HKMAP/2"))
                     || !matchesGame(fields[1], fields[2])
                     || !validArea(fields[3]) || !validArea(fields[4])) {

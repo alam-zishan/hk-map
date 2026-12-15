@@ -20,6 +20,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 final class JournalView extends LinearLayout {
     private static final int LIGHT = 0xffedf1fa, GOLD = 0xffecd4a1, FAINT = 0xffa7aec5, BLUE = 0xffa0dedf;
@@ -27,8 +30,10 @@ final class JournalView extends LinearLayout {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
             .withZone(ZoneId.systemDefault());
     private final float unit;
-    private final LinearLayout tabs, content, bossTools;
-    private boolean infoMode;
+    private final LinearLayout tabs, content, tools;
+    private boolean progressDetails, hints, areaList, areaBosses, showNotes;
+    private String selectedArea;
+    private final Supplier<List<RegionMap>> atlas;
     private final TextView stamp;
     private static final String COLLAPSED_KEY = "journal.collapsed";
     private final ScrollView scroll, rail;
@@ -47,9 +52,10 @@ final class JournalView extends LinearLayout {
     private boolean busy;
     private long nextRead;
 
-    JournalView(Context context, Runnable leave) {
+    JournalView(Context context, Runnable leave, Supplier<List<RegionMap>> atlas) {
         super(context);
         this.leave = leave;
+        this.atlas = atlas;
         unit = getResources().getDisplayMetrics().density;
         setOrientation(VERTICAL);
         setBackground(new AtlasPaper(unit));
@@ -101,11 +107,11 @@ final class JournalView extends LinearLayout {
         content.setPadding(0, 0, dp(5), dp(28));
         scroll.addView(content);
         LinearLayout sheet = column();
-        bossTools = horizontal();
-        bossTools.setPadding(0, 0, dp(5), dp(4));
+        tools = horizontal();
+        tools.setPadding(0, 0, dp(5), dp(4));
         knight = new KnightPanel(context);
         sheet.addView(knight, new LayoutParams(-1, 0, 1));
-        sheet.addView(bossTools);
+        sheet.addView(tools);
         sheet.addView(scroll, new LayoutParams(-1, 0, 1));
         book.addView(sheet, new LayoutParams(0, -1, 1));
         collapse(context.getSharedPreferences(SetupActivity.PREFERENCES, Context.MODE_PRIVATE)
@@ -125,7 +131,7 @@ final class JournalView extends LinearLayout {
         toggle.setContentDescription(hide ? "Show journal menu" : "Hide journal menu");
     }
 
-    void open(MapSession.Frame frame, boolean paused) {
+    void open(MapSession.Frame frame, boolean paused, String focusArea) {
         if (frame == null || frame.nativeState() == null) return;
         String nextSession = frame.nativeState().key().session();
         int nextSlot = JournalSnapshot.liveSlot(nextSession);
@@ -139,7 +145,10 @@ final class JournalView extends LinearLayout {
         error = null;
         nextRead = 0;
         setVisibility(VISIBLE);
-        render();
+        selectedArea = focusArea;
+        areaList = areaBosses = showNotes = false;
+        if (focusArea != null) select("Areas");
+        else render();
         refresh(frame, paused);
     }
 
@@ -147,7 +156,7 @@ final class JournalView extends LinearLayout {
         session = null;
         readings = null;
         knight.clear();
-        infoMode = false;
+        hints = false;
         saved = null;
         content.removeAllViews();
         setVisibility(GONE);
@@ -162,7 +171,10 @@ final class JournalView extends LinearLayout {
         if (!Objects.equals(readings, frame.vitals()) || this.paused != paused) {
             readings = frame.vitals();
             this.paused = paused;
-            if (page.equals("Knight")) updateKnight();
+            if (page.equals("Knight")) {
+                if (saved == null && (readings != null) != (knight.getVisibility() == VISIBLE)) render();
+                else updateKnight();
+            }
         }
         if (!area.equals(frame.area())) {
             area = frame.area();
@@ -196,7 +208,11 @@ final class JournalView extends LinearLayout {
     }
 
     private void select(String name) {
-        if (!page.equals(name)) infoMode = false;
+        if (!page.equals(name)) {
+            progressDetails = hints = false;
+            if (!name.equals("Areas")) selectedArea = null;
+            areaList = areaBosses = showNotes = false;
+        }
         page = name;
         if (collapsed) heading.setText(page);
         tabs.removeAllViews();
@@ -226,27 +242,35 @@ final class JournalView extends LinearLayout {
     private void updateKnight() {
         knight.update(KnightJournal.status(saved == null ? Map.of() : saved.data(), readings), paused);
         if (saved == null && readings != null) {
-            stamp.setText("Slot " + slot + (error == null ? "   ·   Reading save…" : "   ·   Save unavailable"));
+            stamp.setText(error == null ? "Reading save…" : "Save unavailable");
         }
     }
 
     private void render() {
         scroll.scrollTo(0, 0);
         content.removeAllViews();
-        bossTools.removeAllViews();
-        bossTools.setVisibility(GONE);
+        tools.removeAllViews();
+        tools.setVisibility(GONE);
+        boolean overview = page.equals("Progress") && !progressDetails;
+        scroll.setVerticalScrollBarEnabled(!overview);
+        content.setPadding(0,0,dp(5),overview ? 0 : dp(28));
         boolean showKnight = page.equals("Knight") && (saved != null || readings != null);
         knight.setVisibility(showKnight ? VISIBLE : GONE);
         scroll.setVisibility(showKnight ? GONE : VISIBLE);
         if (saved != null) {
-            stamp.setText("Slot " + saved.slot() + "   ·   Saved " + DATE.format(Instant.ofEpochSecond(saved.savedAt())));
+            stamp.setText("Saved " + DATE.format(Instant.ofEpochSecond(saved.savedAt())));
         }
         if (showKnight) {
             updateKnight();
             return;
         }
+        if (page.equals("Areas") && (saved != null || error != null)) {
+            if (saved == null) stamp.setText("Save unavailable");
+            areaPage(saved != null ? saved.data() : Map.of());
+            return;
+        }
         if (saved == null) {
-            stamp.setText(slot > 0 ? "Slot " + slot : "");
+            stamp.setText("");
             content.addView(text(error == null ? "Reading your last save…" : error, 16, LIGHT));
             return;
         }
@@ -254,33 +278,41 @@ final class JournalView extends LinearLayout {
         List<JournalEntry> entries = switch (page) {
             case "Abilities" -> KnightJournal.abilities(data);
             case "Charms" -> KnightJournal.charms(data);
-            case "Bosses" -> BossJournal.switchBosses(data, infoMode);
-            case "NPCs" -> NpcJournal.npcs(data);
-            case "Areas" -> AreaJournal.areas(data, area);
+            case "Bosses" -> BossJournal.switchBosses(data, hints);
+            case "NPCs" -> NpcJournal.npcs(data, hints);
             case "Inventory" -> KnightJournal.inventory(data);
             default -> KnightJournal.progress(data);
         };
-        if (page.equals("Progress")) overview(entries);
-        if (page.equals("Bosses")) {
-            long known = entries.stream().filter(row -> row.state() != JournalEntry.State.UNKNOWN).count();
-            bossTools.setVisibility(VISIBLE);
-            bossTools.addView(text(known + " of " + entries.size() + " confirmed", 16, LIGHT), flexible());
-            TextView toggle = text(infoMode ? "Info mode   On" : "Info mode   Off", 14, infoMode ? GOLD : LIGHT);
-            toggle.setGravity(Gravity.CENTER);
-            toggle.setBackground(surface(true));
-            toggle.setSelected(infoMode);
-            toggle.setOnClickListener(v -> {
-                infoMode = !infoMode;
+        if (page.equals("Progress")) {
+            TextView flip = control(overview ? "Journey details   ›" : "‹   Overview",14,false,() -> {
+                progressDetails = !progressDetails;
                 render();
             });
-            bossTools.addView(toggle, new LayoutParams(dp(116), dp(39)));
-            TextView note = text(infoMode ? "Hints show unconfirmed names. Progress stays the same."
-                    : "Info mode reveals names and clues. Attempts and times are unknown.", 13, FAINT);
-            note.setPadding(0, dp(3), 0, dp(6));
-            content.addView(note);
+            if (overview) {
+                content.addView(new ProgressPanel(getContext(), entries), new LayoutParams(-1,dp(303)));
+                content.addView(flip, new LayoutParams(-1,dp(40)));
+                return;
+            }
+            tools.setVisibility(VISIBLE);
+            tools.addView(flip,new LayoutParams(-1,dp(35)));
+        }
+        if (page.equals("Bosses") || page.equals("NPCs")) {
+            long known = entries.stream().filter(row -> row.state() == JournalEntry.State.YES
+                    || row.state() == JournalEntry.State.SEEN).count();
+            tools.setVisibility(VISIBLE);
+            tools.addView(text(known + " of " + entries.size() + " confirmed", 16, LIGHT), flexible());
+            TextView toggle = text(hints ? "Hints   On" : "Hints   Off", 14, hints ? GOLD : LIGHT);
+            toggle.setGravity(Gravity.CENTER);
+            toggle.setBackground(surface(true));
+            toggle.setSelected(hints);
+            toggle.setOnClickListener(v -> {
+                hints = !hints;
+                render();
+            });
+            tools.addView(toggle, new LayoutParams(dp(116), dp(39)));
         }
         String group = null;
-        boolean feature = page.equals("Areas") || page.equals("Bosses") || page.equals("NPCs");
+        boolean feature = page.equals("Bosses") || page.equals("NPCs");
         for (JournalEntry entry : entries) {
             if (!entry.group().equals(group)) {
                 addHeading(entry.group(), group != null);
@@ -291,25 +323,85 @@ final class JournalView extends LinearLayout {
         }
     }
 
-    private void overview(List<JournalEntry> profile) {
-        LinearLayout totals = horizontal();
-        totals.setPadding(0, dp(3), 0, dp(12));
-        for (String key : List.of("Grubs rescued", "Seals broken", "Charms")) {
-            for (JournalEntry entry : profile) {
-                if (!entry.name().equals(key)) continue;
-                LinearLayout block = column();
-                block.setGravity(Gravity.CENTER);
-                block.addView(text(entry.value(), 20, GOLD), wrap());
-                block.addView(text(key, 13, FAINT), wrap());
-                if (totals.getChildCount() > 0) {
-                    View divider = new View(getContext());
-                    divider.setBackgroundColor(0x617d8296);
-                    totals.addView(divider, new LayoutParams(1, dp(30)));
-                }
-                totals.addView(block, flexible());
-            }
+    private TextView control(String label, int size, boolean active, Runnable action) {
+        TextView button = text(label, size, active ? GOLD : FAINT);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(surface(active));
+        button.setSelected(active);
+        button.setSingleLine();
+        button.setAutoSizeTextTypeUniformWithConfiguration(11, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private void focus(AreaJournal.Guide guide) {
+        selectedArea = guide.here() ? null : guide.id();
+        showNotes = areaList = areaBosses = false;
+        render();
+    }
+
+    private void areaPage(Map<String,String> data) {
+        Set<String> owned = atlas.get().stream().map(m -> m.key().area()).collect(Collectors.toSet());
+        var guides = AreaJournal.guides(data, area, owned);
+        if (guides.isEmpty()) {
+            content.addView(text("No areas charted yet",16,FAINT));
+            return;
         }
-        content.addView(totals);
+        var guide = guides.stream().filter(g -> g.id().equals(selectedArea))
+                .findFirst().orElse(guides.get(0));
+        int n = guides.size(), index = guides.indexOf(guide);
+        tools.setVisibility(VISIBLE);
+        TextView back = control("‹",25,false,() -> focus(guides.get((index+n-1)%n)));
+        back.setContentDescription("Previous area");
+        tools.addView(back,new LayoutParams(dp(36),dp(40)));
+        TextView select = control(areaList ? "Choose an area   ▴" : guide.name() + "   ▾",19,true,() -> {
+            areaList = !areaList;
+            render();
+        });
+        tools.addView(select,new LayoutParams(0,dp(40),1));
+        TextView next = control("›",25,false,() -> focus(guides.get((index+1)%n)));
+        next.setContentDescription("Next area");
+        tools.addView(next,new LayoutParams(dp(36),dp(40)));
+        if (areaList) {
+            for (var entry : guides) {
+                String label = entry.name() + (entry.here() ? "    ·    Here" : "");
+                content.addView(control(label,16,entry==guide,() -> focus(entry)), new LayoutParams(-1,dp(42)));
+            }
+            return;
+        }
+
+        LinearLayout line = horizontal();
+        line.setPadding(dp(5),0,0,0);
+        line.addView(new JournalGlyph(getContext(),"Areas",BLUE),new LayoutParams(dp(23),dp(23)));
+        String state = (guide.here() ? "Here   ·   " : "") + (guide.mapped() ? "Map owned" : "Map unconfirmed");
+        TextView summary = text(state,13,BLUE);
+        summary.setPadding(dp(7),0,0,0);
+        line.addView(summary,flexible());
+        line.addView(control(showNotes ? "Notes   −" : "Notes   +",13,false,() -> {
+            showNotes = !showNotes;
+            render();
+        }), new LayoutParams(dp(82),dp(36)));
+        content.addView(line);
+        if (showNotes) {
+            TextView note = text(guide.summary(),14,LIGHT);
+            note.setPadding(dp(6),dp(3),dp(6),dp(9));
+            content.addView(note);
+        }
+        LinearLayout filters = horizontal();
+        filters.setPadding(0,dp(2),0,dp(5));
+        filters.addView(control("Wildlife",14,!areaBosses,() -> {
+            areaBosses = false;
+            render();
+        }),new LayoutParams(0,dp(35),1));
+        filters.addView(control("Bosses",14,areaBosses,() -> {
+            areaBosses = true;
+            render();
+        }),new LayoutParams(0,dp(35),1));
+        content.addView(filters);
+        if (areaBosses && guide.bosses().isEmpty()) {
+            content.addView(text("No confirmed encounters here yet.",14,FAINT));
+        }
+        for (var entry : areaBosses ? guide.bosses() : guide.wildlife()) addEntry(entry,false);
     }
 
     private void addHeading(String group, boolean gap) {
@@ -328,11 +420,11 @@ final class JournalView extends LinearLayout {
 
     private void addEntry(JournalEntry entry, boolean open) {
         boolean art = switch (page) {
-            case "Bosses", "Abilities", "Inventory", "Charms", "NPCs" -> true;
+            case "Bosses", "Abilities", "Inventory", "Charms", "NPCs", "Areas" -> true;
             default -> false;
         };
         boolean hidden = entry.name().equals("???") ||
-                (page.equals("Bosses") && entry.state() == JournalEntry.State.UNKNOWN);
+                entry.value().equals("Hint");
         int tint = switch (entry.state()) {
             case YES -> GOLD;
             case SEEN -> BLUE;
@@ -345,7 +437,8 @@ final class JournalView extends LinearLayout {
         if (hidden) {
             row.addView(new JournalGlyph(getContext(), "???", FAINT), new LayoutParams(dp(34), dp(34)));
         } else if (art) {
-            icon = new JournalArt(getContext(), page, entry.name());
+            String artPage = page.equals("Areas") ? (areaBosses ? "Bosses" : "Wildlife") : page;
+            icon = new JournalArt(getContext(), artPage, entry.name());
             icon.setAlpha(entry.state() == JournalEntry.State.NO ? .67f : 1f);
             int size = dp(open ? 80 : 38);
             row.addView(icon, new LayoutParams(size, size));
@@ -367,7 +460,15 @@ final class JournalView extends LinearLayout {
         arrow.setGravity(Gravity.END);
         summary.addView(arrow, new LayoutParams(dp(24), -2));
         labels.addView(summary);
-        TextView note = text(entry.detail(), 14, 0xffc5ccdd);
+        String detail = entry.detail();
+        if (page.equals("Areas") && !areaBosses) {
+            detail += switch (entry.value()) {
+                case "Defeated" -> " A defeat is recorded in this save. It may have been in another area.";
+                case "Field note" -> " The game does not track a defeat for this entry.";
+                default -> " This save has no confirmed defeat. Sightings are not tracked.";
+            };
+        }
+        TextView note = text(detail, 14, 0xffc5ccdd);
         note.setLineSpacing(dp(1), 1.05f);
         note.setPadding(dp(art || hidden ? 8 : 5), 0, dp(12), dp(10));
         note.setVisibility(open ? VISIBLE : GONE);

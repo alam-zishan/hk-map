@@ -257,6 +257,26 @@ func TestVitals(t *testing.T) {
 		!strings.HasSuffix(output.String(), "\t7\t9\t7\t2\t44\t66\t13\t33\n") {
 		t.Fatal(output.String(), err)
 	}
+	for _, money := range []string{"00000000", "0000001d", "ffffffff"} {
+		sample := append([]string{}, row[:11]...)
+		sample = append(append(sample, money), row[11:]...)
+		wallet, ok := parseMapSnapshot(sample)
+		if !ok || wallet.vitals != s.vitals || wallet.obs.shade != "Mines_23" {
+			t.Fatal(wallet)
+		}
+		output.Reset()
+		if err := sendSnapshot(&output, "Live_1_1", wallet, buttons{}); err != nil {
+			t.Fatal(err)
+		}
+		if money == "ffffffff" {
+			if !strings.HasPrefix(output.String(), "HKMAP/4\t") {
+				t.Fatal("invalid Geo fallback")
+			}
+		} else if !strings.HasPrefix(output.String(), "HKMAP/5\t") ||
+			!strings.HasSuffix(output.String(), map[string]string{"00000000": "\t0\n", "0000001d": "\t29\n"}[money]) {
+			t.Fatal(output.String())
+		}
+	}
 	row[25] = "00000000"
 	if s, ok := parseMapSnapshot(row); !ok || !s.obs.dead || s.vitals.health != 0 {
 		t.Fatal("zero HP must register")

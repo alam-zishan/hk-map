@@ -81,10 +81,23 @@ final class WorldAtlas {
         return tile == null || point == null ? null : tile.camera.at(point);
     }
 
-    Tile hit(float x, float y, RegionMap.Point point) {
+    String labelAt(float x, float y, float margin) {
+        String nearest = null;
+        float best = margin;
         for (var label : labels.entrySet()) {
-            if (label.getValue().contains(x, y)) return tiles.get(label.getKey());
+            RectF box = label.getValue();
+            float dx = Math.max(box.left-x, x-box.right);
+            float dy = Math.max(box.top-y, y-box.bottom);
+            float distance = Math.max(dx, dy);
+            if (distance < best) {
+                nearest = label.getKey();
+                best = distance;
+            }
         }
+        return nearest;
+    }
+
+    Tile hit(RegionMap.Point point) {
         Tile closest = null;
         double best = Double.POSITIVE_INFINITY;
         for (Tile t : tiles.values()) {

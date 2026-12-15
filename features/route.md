@@ -6,8 +6,14 @@ Keep touch on the lower display and gamepad control with Hollow Knight in stock 
 
 ## Companion status
 
-Atlas 0.4.2 reads visible room bounds from the live game and searches up to three directed routes using observed crossings. Tap a room to see a gold guide, a direction arrow and the number of rooms left. Verified on the Thor in Crystal Peak.
-The line and arrow use the same live position. Each movement projects onto segments up to the current room’s exit. The outgoing segment takes priority within a 12-pixel buffer at 1920 × 1080. Reversing restores earlier bends. A nearby segment in another room cannot advance the route. At a doorway the Knight can move up to 12 capture pixels past the current room while the game updates its room ID. The arrow points through the door. If the marker briefly vanishes, a pinned map holds the last valid position for up to 750 ms. Taps and room discovery still use exact bounds.
+Atlas 0.7.0 searches for up to three paths. [RoomLinks](../src/dev/hkmap/companion/RoomLinks.java#L34) prefers recorded crossings in gold. To fill gaps it filters 772 directed pairs to the current native map’s visible rooms. Unwalked links produce blue **Estimated** guides. No links are added in reverse or written back to the relay. The estimate does not test doors, switches, inventory or movement requirements. An isolated point stays pinned even if Atlas cannot connect it.
+
+[Tap selection](../src/dev/hkmap/companion/RoomLinks.java#L65) uses the transform at touch-down. On a near miss it searches for visible ink within 10 dp, capped at 24 image pixels. Blank space keeps the old route. Secondary `_b` sprites can resolve to the main room. Nested rooms prefer the smaller footprint. Use the crossed arrows to cycle remaining overlaps and the check mark to select one. The same planner serves taps and the active Shade.
+
+[The offline table](../assets/passages.txt) is a reduced, readable adjacency list derived from [RandomizerMod's vanilla targets](https://github.com/homothetyhk/RandomizerMod/blob/cad3d5a7b73ed3ddf4af43795b20c23ced14bb4c/RandomizerMod/Resources/Data/transitions.json) under [LGPL 2.1](../assets/LICENSE-RandomizerMod.txt). [The converter](../tools/prepare-passages.py) verifies the pinned input hash, skips null targets, self-loops and area changes, removes duplicates and omits all logic and gate names. To refresh from that local file run `python3 tools/prepare-passages.py path/to/transitions.json > build/passages.txt` and compare with the bundled version. The Android build and app work offline.
+
+On the Thor, a tap toward Resting Grounds gave a five-room estimated path. The Shade had a recorded four-room path and an estimated two-room path. These are map observations. The player’s ability to travel every exit remains unverified.
+The line and arrow use the same live position. Each movement projects onto segments up to the current room’s exit. The outgoing segment takes priority within a 12-pixel buffer at 1920 × 1080. Reversing restores earlier bends. A nearby segment in another room cannot advance the route. At a doorway the Knight can move up to 12 capture pixels past the current room while the game updates its room ID. The arrow points through the door. If the marker briefly vanishes, a pinned map holds the last valid position for up to 750 ms. Room discovery still uses exact bounds. When a straight line or single bend crosses a gap, the renderer also checks two bends around a shaft.
 Turns are estimates. Door IDs, access rules and cross-area paths remain open.
 See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
@@ -24,7 +30,7 @@ Exact gate IDs, current door state, ability reads, and native map hit regions ne
 
 Build the first graph from a small set of manually verified vanilla crossings.
 Expand it with read-only observations from the player's game and independently verified passage rules.
-Keep other projects' datasets, route text, and game artwork out of the shipped companion.
+The current build includes the reduced reference table above. No source game images or third-party route instructions ship with the app.
 The [native map proposal](../work-explanation.md#how-the-background-and-live-marker-fit-together) gets map pixels from the player's running game.
 
 ## Resolve the tap
@@ -59,7 +65,7 @@ The [native map proposal](../work-explanation.md#how-the-background-and-live-mar
   Crop the highlights with the image and use the same graph for both views.
   A room that stays dark until a bench update stays outside the routing graph.
   Filter the graph before search so a hidden shortcut cannot affect results, names, route counts, or failure messages.
-  If no path remains, show **No known route on this map**.
+  If no path remains, mark the pin and explain that a connection is missing from this map.
 - Find the first route with Dijkstra's algorithm, charging one step for a room crossing and using fewer internal steps to break ties.
   Search for additional loop-free paths from branches along that route.
   Prefer a different first exit or a different sequence of rooms and drop duplicate or nearly identical paths.

@@ -52,7 +52,8 @@ final class KnightPanel extends View {
         setContentDescription(source() + ". Health " + pair(v.health(),v.maximum()) + ". Base masks "
                 + count(v.base()) + ". Lifeblood " + count(v.blue()) + ". Soul " + pair(v.soul(),v.capacity())
                 + ". Reserve " + pair(v.reserve(),v.storage()) + ". " + status.nail()
-                + ". Base damage " + count(status.damage()));
+                + ". Base damage " + count(status.damage()) + ". Geo " + count(status.geo())
+                + ". Spells " + String.join(", ", status.spells()));
         invalidate();
     }
 
@@ -91,106 +92,168 @@ final class KnightPanel extends View {
         c.translate(getWidth()*.5f, (getHeight() - HEIGHT*scale)*.5f);
         c.scale(scale, scale);
         KnightJournal.Vitals v = status.vitals();
-        portrait(c, Math.min(1.17f, width / 378));
-        label(c, "Health", -side, 31, 20, WHITE, 96);
-        label(c, "Soul", side, 31, 20, WHITE, 96);
+        portrait(c, Math.min(.91f, width / 450));
+        label(c, "Health", -side, 26, 17, WHITE, 96);
+        label(c, "Soul", side, 26, 17, WHITE, 96);
         masks(c, -side, v);
-        reservoir(c, side, 83, v);
-        label(c, pair(v.health(), v.maximum()), -side, 138, 25, WHITE, 110);
-        label(c, pair(v.soul(), v.capacity()), side, 138, 25, WHITE, 110);
-        label(c, count(v.base()) + " base masks", -side, 164, 13.5f, SILVER, 103);
-        label(c, "Soul reserve", side, 183, 14, SILVER, 100);
-        label(c, pair(v.reserve(), v.storage()), side, 207, 18, FROST, 98);
-        label(c, "Lifeblood", -side, 195, 14, SILVER, 96);
-        drop(c, -side - 11, 218);
-        label(c, count(v.blue()), -side + 9, 218, 18, FROST, 46);
-        float left = side-33;
-        c.drawRoundRect(left,222,side+33,226,2,2,fill(0xff384358));
-        if (v.storage() > 0 && v.reserve() > 0) {
-            float pct = Math.min(1, v.reserve() / (float)v.storage());
-            c.drawRoundRect(left,222,left+66*pct,226,2,2,fill(FROST));
-        }
+        reservoir(c, side, 77, v);
+        label(c, pair(v.health(), v.maximum()), -side, 133, 21, WHITE, 104);
+        label(c, pair(v.soul(), v.capacity()), side, 133, 21, WHITE, 104);
+        if (v.blue() > 0) label(c, "+" + v.blue() + " Lifeblood", -side, 155, 13, FROST, 99);
+        if (v.storage() > 0) label(c, "Reserve  " + pair(v.reserve(), v.storage()), side, 155, 12, SILVER, 103);
         int color = paused ? GOLD : status.live() ? 0xff95decf : SILVER;
-        label(c, source(), 0, 229, 13, color, 83);
-        float half = pen.measureText(source())/2 + 10;
-        diamond(c, half,229,2.5f,color);
-        diamond(c,-half,229,2.5f,color);
-        c.drawLine(-width*.45f,254,-12,254,stroke(0x806a7692,.8f));
-        c.drawLine(width*.45f,254,12,254,pen);
-        diamond(c,0,254,4,GOLD);
-        diamond(c,-10,254,1.6f,RIM);
-        diamond(c,10,254,1.6f,RIM);
-        if (status.tier() >= 0) nail(c, -width*.239f, 301, width*.43f);
-        else label(c, "?", -width*.24f,302,28, SILVER,80);
-        label(c, status.nail(), width*.222f, 286, 20, GOLD, width*.5f);
-        label(c, count(status.damage())+" base damage", width*.222f, 316, 16, WHITE, width*.5f);
+        label(c, source(), 0, 173, 11, color, 83);
+        float half = pen.measureText(source())/2 + 9;
+        diamond(c, half,173,2,color);
+        diamond(c,-half,173,2,color);
+        divider(c, width, 189);
+        if (status.tier() >= 0) nail(c, -width*.307f, 223, width*.329f);
+        else label(c, "?", -width*.31f,220,28,SILVER,80);
+        float middle = width*.049f;
+        label(c, status.nail(), middle, 211, 18, GOLD, width*.385f);
+        label(c, count(status.damage())+" base damage", middle, 234, 13, SILVER, width*.36f);
+        c.drawLine(width*.27f,204,width*.27f,239,stroke(0x736b7995,.7f));
+        geo(c, width*.38f, 210);
+        label(c, count(status.geo()) + (status.liveGeo() ? " Geo" : " saved Geo"), width*.38f, 235, 15,
+                WHITE, width*.216f);
+        divider(c,width,254);
+        for (int i=0;i<3;i++) {
+            float x = (i-1)*width*.325f;
+            String spell = status.spells().get(i);
+            boolean known = !spell.isEmpty() && !spell.equals("?");
+            c.drawCircle(x,291,24,fill(0x77303a54));
+            c.drawCircle(x,291,24,stroke(known ? 0xff7783a2 : 0xff3b4359,.9f));
+            if (known) {
+                c.save();
+                c.translate(x-23,268);
+                c.scale(46/64f,46/64f);
+                new ItemInk(c).draw(spell);
+                c.restore();
+            } else {
+                label(c, spell.isEmpty() ? "–" : "?", x,291,21,SILVER,30);
+            }
+            label(c, known ? spell : spell.equals("?") ? "Unknown" : "Unlearned",
+                    x,330,14,known ? WHITE : SILVER,width*.30f);
+            // A small direction mark beside each spell.
+            c.save();
+            c.translate(x+24,306);
+            c.rotate(i==1 ? -90 : i==2 ? 90 : 0);
+            c.drawCircle(0,0,8,fill(DARK));
+            c.drawLine(-4,0,4,0,stroke(GOLD,1.3f));
+            c.drawLine(0,-3,4,0,pen);
+            c.drawLine(0,3,4,0,pen);
+            c.restore();
+        }
         c.restore();
+    }
+
+    private void divider(Canvas c, float width, float y) {
+        c.drawLine(-width*.46f,y,-12,y,stroke(0x806a7692,.8f));
+        c.drawLine(width*.46f,y,12,y,pen);
+        diamond(c,0,y,3.4f,GOLD);
+        diamond(c,-9,y,1.5f,RIM);
+        diamond(c,9,y,1.5f,RIM);
+    }
+
+    private void geo(Canvas c, float x, float y) {
+        for (int i=0;i<7;i++) {
+            double a = i * Math.PI/3;
+            float u = x + (i==6 ? 0 : (float)Math.sin(a)*8.3f);
+            float v = y + (i==6 ? 0 : (float)Math.cos(a)*8.3f);
+            c.drawCircle(u,v,5,fill(DARK));
+            c.drawCircle(u,v,4,fill(0xff688597));
+            c.drawCircle(u-.5f,v-1,3.2f,fill(0xffadc6cf));
+            c.drawCircle(u-1.6f,v-2,1.55f,fill(WHITE));
+        }
     }
 
     private void masks(Canvas c, float center, KnightJournal.Vitals v) {
         int slots = v.maximum();
-        if (slots <= 0 || slots > 12 || v.health() < 0) {
-            label(c, slots == 0 ? "0" : "?", center,83,26,SILVER,96);
+        if (slots < 0 || slots > 12 || v.health() < 0) {
+            label(c, "?", center,78,26,SILVER,96);
             return;
         }
-        int across = slots <= 5 ? slots : (slots+1)/2;
-        float step = Math.min(24, 101f / across);
-        for (int i=0; i<slots; i++) {
+        int total = slots + Math.min(Math.max(0,v.blue()), 15-slots);
+        int rows = Math.max(1,(total+4)/5);
+        int across = (total+rows-1)/rows;
+        for (int i=0; i<total; i++) {
             int row = i / across;
-            int columns = row == 0 ? across : slots - across;
+            int columns = Math.min(across,total-row*across);
+            float step = Math.min(24, 100f/across);
             float x = center + (i%across - (columns-1)*.5f)*step;
-            float y = slots <= 5 ? 83 : row == 0 ? 69 : 97;
+            float y = 78 + (row-(rows-1)*.5f)*25;
             c.save();
             c.translate(x,y);
-            c.scale(Math.min(1,step/22),1);
+            c.scale(step/24,step/24);
+            boolean blue = i>=slots;
+            boolean full = blue || i<v.health();
             shape.reset();
-            shape.moveTo(0,-10);
-            shape.cubicTo(12,-10,11,6,0,11);
-            shape.cubicTo(-11,6,-12,-10,0,-10);
-            c.drawPath(shape,fill(i < v.health() ? WHITE : 0xff22283b));
-            c.drawPath(shape,stroke(i < v.health() ? 0xffc2d1e8 : RIM,1));
-            for (int side : new int[]{-1,1}) {
-                float mid = side*3.4f;
-                c.drawOval(mid-1.7f,-1.5f,mid+1.7f,3.5f,fill(DARK));
+            shape.moveTo(0,-11);
+            shape.cubicTo(10,-11,12,2,5,8);
+            shape.quadTo(3,10,0,12);
+            shape.quadTo(-3,10,-5,8);
+            shape.cubicTo(-12,2,-10,-11,0,-11);
+            c.drawPath(shape,stroke(DARK,2.3f));
+            fill(blue ? FROST : full ? WHITE : 0xff262d43);
+            if (full && !blue) pen.setShader(porcelain);
+            c.drawPath(shape,pen);
+            c.drawPath(shape,stroke(blue ? 0xffbdefff : full ? 0xffe9ddec : RIM,.7f));
+            for(int k=0;k<2;k++) {
+                c.scale(-1,1);
+                c.drawOval(1.45f,.1f,6.2f,5.4f,fill(blue ? 0xff15377b : DARK));
+                if (full) c.drawLine(2.5f,7,3,8.2f,stroke(blue ? WHITE : 0xff776581,.8f));
             }
             c.restore();
         }
     }
 
-    private void drop(Canvas c, float x, float y) {
-        shape.reset();
-        shape.moveTo(x, y-8);
-        shape.cubicTo(x+2,y-4,x+10,y+4,x,y+7);
-        shape.cubicTo(x-10,y+4,x-2,y-4,x,y-8);
-        c.drawPath(shape,fill(FROST));
-        c.drawCircle(x-2,y+2,1.4f,fill(WHITE));
-    }
-
     private void reservoir(Canvas c, float x, float y, KnightJournal.Vitals v) {
         c.save();
         c.translate(x,y);
-        c.drawCircle(0,0,31,stroke(RIM,.9f));
-        c.drawCircle(0,0,27,fill(DARK));
-        c.drawCircle(0,0,27,stroke(0xffdae2f6,1.7f));
-        diamond(c,0,-31,3,GOLD);
-        diamond(c,0,31,3,GOLD);
+        c.drawCircle(0,0,32,fill(DARK));
+        c.drawCircle(0,0,32,stroke(0xff49526c,1));
+        c.drawCircle(0,0,28,stroke(0xffa2a7c0,1.3f));
+        c.save();
         shape.reset();
-        shape.addCircle(0,0,25,Path.Direction.CW);
+        shape.addCircle(0,0,26,Path.Direction.CW);
         c.clipPath(shape);
-        if (v.capacity() > 0 && v.soul() > 0) {
-            float top = 25 - 50*Math.min(1,v.soul()/(float)v.capacity());
+        float fraction = v.capacity() > 0 ? Math.max(0,Math.min(1,v.soul()/(float)v.capacity())) : 0;
+        if (fraction > 0) {
+            float top = 27 - 55*fraction;
             shape.reset();
-            shape.moveTo(-27,top);
-            shape.cubicTo(-10,top-7,10,top+7,27,top);
-            shape.lineTo(27,28);
-            shape.lineTo(-27,28);
+            shape.moveTo(-28,top);
+            shape.cubicTo(-12,top-6,12,top+6,28,top);
+            shape.lineTo(28,28);
+            shape.lineTo(-28,28);
             shape.close();
-            c.drawPath(shape,fill(0xffddebff));
+            c.drawPath(shape,fill(0xffe8ecff));
             c.drawPath(shape,stroke(WHITE,2));
         }
-        c.drawArc(-21,-21,21,21,223,41,false,stroke(0xb2e3eeff,2.5f));
-        for (int s : new int[]{-1,1}) {
-            c.drawOval(s*8-3,-3,s*8+3,7,fill(0xff292f47));
+        for (int i=0; i<2; i++) {
+            c.scale(-1,1);
+            c.drawOval(4,1,19,16,fill(fraction>0 ? 0xff191a34 : 0xff262c44));
+            c.drawArc(-24,-23,24,26,202,38,false,stroke(0xb2d6def9,2));
+        }
+        c.restore();
+        for (int i=0;i<2;i++) {
+            c.scale(-1,1);
+            shape.reset();
+            shape.moveTo(-2,-31);
+            shape.cubicTo(12,-38,30,-26,31,-5);
+            shape.quadTo(26,-18,14,-18);
+            shape.lineTo(20,-21);
+            shape.quadTo(15,-27,-2,-31);
+            c.drawPath(shape,fill(0xffd7dbe9));
+            c.drawPath(shape,stroke(WHITE,.6f));
+            c.drawArc(-30,-32,30,30,30,42,false,stroke(RIM,2));
+        }
+        int count = Math.min(3, Math.max(0,v.storage()/33));
+        for (int i=0;i<count;i++) {
+            float u = (i-(count-1)*.5f)*14;
+            c.drawCircle(u,34,5.9f,fill(DARK));
+            c.drawCircle(u,34,5.3f,stroke(RIM,.9f));
+            float part = Math.min(1,(v.reserve()-i*33)/33f);
+            if (part>0) c.drawCircle(u,34,4.5f*(float)Math.sqrt(part),fill(WHITE));
         }
         c.restore();
     }
@@ -207,7 +270,7 @@ final class KnightPanel extends View {
 
     private void portrait(Canvas c, float scale) {
         c.save();
-        c.translate(0,113);
+        c.translate(0,85);
         c.scale(scale,scale);
         fill(WHITE).setShader(aura);
         c.drawCircle(0,0,112,pen);
@@ -268,7 +331,7 @@ final class KnightPanel extends View {
         c.save();
         c.translate(x,y);
         c.scale(width/170,width/170);
-        c.rotate(-13);
+        c.rotate(-16);
         c.drawRoundRect(-82,-4,-33,4,2,2,fill(0xff59647d));
         c.drawRoundRect(-82,-4,-33,4,2,2,stroke(SILVER,1));
         for (int i=-77;i<-41;i+=6) c.drawLine(i,4,i+4,-4,stroke(DARK,2));
@@ -297,8 +360,10 @@ final class KnightPanel extends View {
             for(int i : new int[]{-1,1}) {
                 shape.reset();
                 shape.moveTo(-38,0);
-                shape.quadTo(-29,i*8,65,0);
-                c.drawPath(shape,stroke(DARK,2));
+                shape.quadTo(-19,i*9,71,0);
+                c.drawPath(shape,stroke(0xff343b56,2.3f));
+                c.drawLine(-29,i*7,24,i*4,stroke(WHITE,1));
+                c.drawLine(-42,i*11,-36,i*5,stroke(0xff818fa8,1.8f));
             }
         } else {
             c.clipPath(shape);
