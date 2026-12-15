@@ -59,3 +59,9 @@ For battle history, distinguish prior victories from attempts observed since tra
 [AreaJournal.areas](src/dev/hkmap/companion/AreaJournal.java#L159) shows the current area first, followed by mapped areas. Other areas stay hidden behind a count. The [catalog](src/dev/hkmap/companion/AreaJournal.java#L18) covers all 14 roots and 49 creatures. [AreaJournal.fields](src/dev/hkmap/companion/AreaJournal.java#L148) tracks 48 species by saved defeat anywhere. Crawlid is informational. [Sources and limits](features/area-journal.md).
 
 **Local checks.** Java 17 tests passed for [spoiler protection](tests/AreaJournalTest.java#L36), [all 14 roots](tests/AreaJournalTest.java#L47) and [individual flags](tests/AreaJournalTest.java#L83). All 62 keys were booleans in one Switch sample. Live unlocks and defeat updates still need a device check.
+
+## NPC journal
+
+[NpcJournal.npcs](src/dev/hkmap/companion/NpcJournal.java#L200) lists known residents and travellers first. [The catalog](src/dev/hkmap/companion/NpcJournal.java#L62) covers 39 entries across both game modes. Open shops can appear anonymously. Unconfirmed people stay behind `???`. Locations are general clues. They do not track movement. [Sources and limits](features/npc-journal.md).
+
+**Local checks.** Java 17 tests passed for [privacy and order](tests/NpcJournalTest.java#L18), [milestones](tests/NpcJournalTest.java#L37), [numeric limits](tests/NpcJournalTest.java#L50) and [all 72 fields](tests/NpcJournalTest.java#L65). Field types matched one Switch sample. Live interaction updates still need a device check.
