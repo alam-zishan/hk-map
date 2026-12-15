@@ -135,7 +135,7 @@ Restart the relay after a Thor reboot.
 
 ### Start the Field Journal
 
-For live Knight readings, install the 0.7.0 APK, relay and four IPS files together. Stop the previous relay before replacing it and close the game before updating the add-on. The game loads the patch at launch. Once an owned area is pinned, open **Journal** and select **Knight**. Check for **Live** and compare masks, Geo and Soul with the upper display. **Last save** means no live counters reached the app. Check the patch and relay versions. **Paused** means the pinned feed has stalled.
+Atlas 0.7.1 uses the four IPS files from 0.7.0. Its relay reuses encoded packets and supports optional image recovery. The 0.7.0 relay is also compatible. For an APK-only upgrade, run `adb -s "$SERIAL" install -r build/hk-map-debug.apk` and open the lower map again. This resets routes and trails in the app. The running relay retains its maps. Stop the previous relay before replacing it and close the game before updating the add-on. The game loads the patch at launch. Once an owned area is pinned, open **Journal** and select **Knight**. Check for **Live** and compare masks, Geo and Soul with the upper display. **Last save** means no live counters reached the app. Check the patch and relay versions. **Paused** means the pinned feed has stalled.
 
 The optional reader supplies the Nail, Progress and other saved details. It can start while the game is running. Use the same package name as the installed map. For the side-by-side Atlas build, run the following command from the task checkout after installation and again after each reboot.
 
@@ -148,6 +148,11 @@ For the default build set `HK_MAP_PACKAGE=dev.hkmap.companion`. If several Eden 
 Check that the slot and save time match the player. Verify Nail tier and base damage against the save. Use the top-left button to hide and restore the sidebar. In **Progress**, check Journey, grubs, Dreamer seals and Hunter’s Journal. Tap a charm to inspect it, then check that **Bosses** and **NPCs** keep their confirmed counts when you toggle **Hints**. Tap **Map** to return. A fresh save should appear within about five seconds while the journal is open. The map works independently if the reader stops.
 
 ### Check the atlas
+
+For a relay restart while the same game and save are still running, 0.7.1 supports `HK_MAP_RESUME_IMAGES=1` alongside `HK_MAP_EDEN_IMAGE_LOG` in the relay launch command. Use this option only with a verified current Eden log from the same session containing the original area captures. The relay waits for a live direct sample from an owned area, reads that file once from the beginning, then continues following new records. Only matching profile, generation, revision and current root records can supply an image. It does not replay old positions or button presses. Confirm the area count and layout after reconnecting. Omit the option for a normal launch, a switched save or an old log. The default skips existing records.
+
+[Measure both screens](docs/performance.md) with the game running. The profiler uses read-only ADB commands.
+
 
 Use [the capture checklist](FEATURES.md#how-to-verify-capture) with the log path used at launch.
 The default command above writes `hk-map-relay.log`. The 0.7.0 Thor check used `hk-map-atlas7.log`. The 0.6.0 check used `hk-map-knight.log`. Earlier Atlas checks used `hk-map-atlas.log`.

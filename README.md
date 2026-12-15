@@ -1,6 +1,6 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.7.0 build.
+See [current features and device checks](FEATURES.md) for the live 0.7.1 build. See [Thor measurements](docs/performance.md) for CPU, GPU and RAM use.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
@@ -73,7 +73,7 @@ Stock Eden remained in focus while the right and left movement tests ran.
 3. **Android companion.** A Java `ServerSocket` receives the updates and checks the title and executable IDs in each frame.
    The app reads its Hollow Knight opt-in from Android `SharedPreferences`.
    Android `DisplayManager` selects the lower display, and `WindowManager` creates an overlay on that display.
-   While the map is visible, the app checks for new positions every 16 milliseconds and draws changes on an Android `Canvas`.
+   New positions trigger a redraw on the Android `Canvas`. Repeated positions keep the feed live without redrawing the map.
    The app removes its overlay when the map closes and leaves gamepad focus with the active app.
 4. **Workstation tools.** ADB installs the app, patch, and relay and starts the relay.
    scrcpy mirrors the displays for inspection when you want to see them on the workstation.

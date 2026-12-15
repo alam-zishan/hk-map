@@ -5,7 +5,6 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -50,7 +49,7 @@ final class JournalView extends LinearLayout {
     private JournalSnapshot saved;
     private String error;
     private boolean busy;
-    private long nextRead;
+    private final Runnable readSave = this::requestSnapshot;
 
     JournalView(Context context, Runnable leave, Supplier<List<RegionMap>> atlas) {
         super(context);
@@ -143,16 +142,16 @@ final class JournalView extends LinearLayout {
         this.paused = paused;
         saved = null;
         error = null;
-        nextRead = 0;
         setVisibility(VISIBLE);
         selectedArea = focusArea;
         areaList = areaBosses = showNotes = false;
         if (focusArea != null) select("Areas");
         else render();
-        refresh(frame, paused);
+        requestSnapshot();
     }
 
     void close() {
+        removeCallbacks(readSave);
         session = null;
         readings = null;
         knight.clear();
@@ -180,7 +179,10 @@ final class JournalView extends LinearLayout {
             area = frame.area();
             if (page.equals("Areas")) render();
         }
-        if (busy || SystemClock.uptimeMillis() < nextRead) return;
+    }
+
+    private void requestSnapshot() {
+        if (busy || session == null) return;
         busy = true;
         String requested = session;
         int requestedSlot = slot;
@@ -198,8 +200,11 @@ final class JournalView extends LinearLayout {
 
     private void publish(String requested, JournalSnapshot next, String problem) {
         busy = false;
-        if (!requested.equals(session)) return;
-        nextRead = SystemClock.uptimeMillis() + 5000;
+        if (!requested.equals(session)) {
+            requestSnapshot();
+            return;
+        }
+        postDelayed(readSave, 5000);
         if (!Objects.equals(saved, next) || !Objects.equals(error, problem)) {
             saved = next;
             error = problem;

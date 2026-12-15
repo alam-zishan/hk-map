@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"strings"
 	"testing"
 )
@@ -288,4 +289,67 @@ func TestVitals(t *testing.T) {
 	if _, ok := parseMapSnapshot(row[:37]); ok {
 		t.Fatal("truncated sample")
 	}
+}
+
+func TestSnapshotWriter(t *testing.T) {
+	var w snapshotWriter
+	s := mapSnapshot{area: "Crystal_Peak", room: "Mines_18", u: "0.5", v: "0.4", owned: true, life: 1,
+		vitals: vitals{health: 7, maxHealth: 7}, hasGeo: true, geo: 29}
+	var got, want bytes.Buffer
+	send := func(session string, b buttons) {
+		t.Helper()
+		if err := w.send(&got, session, s, b); err != nil {
+			t.Fatal(err)
+		}
+		if err := sendSnapshot(&want, session, s, b); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), want.Bytes()) {
+			t.Fatal("changed wire output", got.String())
+		}
+	}
+	send("Live_1_1", buttons{})
+	s.frame++
+	s.obs.room = "Mines_14"
+	s.tile = 1
+	send("Live_1_1", buttons{})
+	s.u = "0.6"
+	send("Live_1_1", buttons{})
+	s.vitals.health--
+	send("Live_1_1", buttons{})
+	s.geo++
+	send("Live_1_1", buttons{})
+	s.shade = "Mines_23\t0.65\t0.38"
+	send("Live_1_1", buttons{})
+	send("Live_1_1", buttons{l1: true})
+	send("Live_1_1", buttons{l1: true, l3: true})
+	send("Live_1_1", buttons{})
+	s.room = "Mines_11"
+	send("Live_1_1", buttons{})
+	s.life++
+	send("Live_1_1", buttons{})
+	send("Live_2_1", buttons{})
+}
+
+func BenchmarkHeartbeat(b *testing.B) {
+	s := mapSnapshot{area: "Crystal_Peak", room: "Mines_18", u: "0.49004427", v: "0.47773814",
+		owned: true, life: 1, vitals: vitals{health: 7, maxHealth: 7}, hasGeo: true, geo: 29,
+		shade: "Mines_23\t0.65\t0.38"}
+	b.Run("format", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			s.frame++
+			if err := sendSnapshot(io.Discard, "Live_1_1", s, buttons{}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("reuse", func(b *testing.B) {
+		var w snapshotWriter
+		for i := 0; i < b.N; i++ {
+			s.frame++
+			if err := w.send(io.Discard, "Live_1_1", s, buttons{}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
