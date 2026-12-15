@@ -7,6 +7,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 public final class MapTest {
@@ -83,6 +84,8 @@ public final class MapTest {
         testMapPresets();
         testDoorways();
         testImageTransport();
+        testFrameReuse();
+        testRefreshTiming();
         System.out.println("Pin, gestures, transport, atlas, fading dots, directed routes and life history passed.");
     }
 
@@ -359,6 +362,8 @@ public final class MapTest {
 
     private static void testImageTransport() throws Exception {
         MapSession session = new MapSession();
+        session.requestOpen();
+        AtomicInteger updates = new AtomicInteger();
         byte[] png = Base64.getDecoder().decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2d8AAAAASUVORK5CYII=");
         String valid = regionalLine("Save1", "A", "0.2", "0.3", 1, true, 0, "-\t-\t-");
@@ -366,10 +371,10 @@ public final class MapTest {
         String header = "HKMAP/IMAGE\t" + MapSession.PROGRAM_ID + "\t" + MapSession.BUILD_ID
                 + "\tSave1\tCrossroads\t1\t" + png.length + "\t2\t1\n";
         String rooms = "A\t0.1\t0.2\t0.4\t0.5\nB\t0.5\t0.2\t0.8\t0.5\n";
-        try (TelemetryServer server = new TelemetryServer(session, 0);
+        try (TelemetryServer server = new TelemetryServer(session, 0, updates::incrementAndGet);
              Socket socket = new Socket("127.0.0.1", server.port())) {
             OutputStream output = socket.getOutputStream();
-            output.write((valid + "\n" + header + rooms + "A\tB\n").getBytes(StandardCharsets.US_ASCII));
+            output.write(((valid + "\n").repeat(20) + header + rooms + "A\tB\n").getBytes(StandardCharsets.US_ASCII));
             output.write(png);
             output.write((valid + "\n").getBytes(StandardCharsets.US_ASCII));
             waitFor(() -> session.region(key) != null, "A PNG and visible graph follow the regional frame");
@@ -385,8 +390,81 @@ public final class MapTest {
             waitFor(() -> session.atlas().size() == 2, "A background tile is placed without switching the active room");
             require(session.region(key).routes("B", "A").size() == 1, "Live layout replaces demo graph");
             output.write((header + rooms + "A\tDark\n").getBytes(StandardCharsets.US_ASCII));
-            waitFor(() -> session.latestFrame(System.nanoTime()) == null, "A passage into a dark room is rejected");
+            waitFor(() -> updates.get() >= 6 && session.latestFrame(System.nanoTime()) == null,
+                    "A passage into a dark room is rejected");
+            require(updates.get() == 6, "Notify for position, image, first dot, layout, tile and disconnect only");
         }
+    }
+
+    private static void testFrameReuse() {
+        MapSession.Frame.Decoder decoder = new MapSession.Frame.Decoder();
+        String line = regionalLine("Save1", "A", "0.2", "0.3", 1, true, 0, "-\t-\t-")
+                .replace("HKMAP/3", "HKMAP/5") + "\t7\t7\t7\t0\t55\t66\t11\t33\t29";
+        MapSession.Frame first = decoder.parse(line);
+        require(decoder.parse(line) == first, "A heartbeat reuses the last validated frame");
+        MapSession.Frame moved = decoder.parse(line.replace("0.2", "0.2345678"));
+        require(moved.x() == 0.2345678 && moved.nativeState() == first.nativeState()
+                && moved.vitals() == first.vitals(), "Motion keeps unchanged metadata");
+        for (String changed : List.of(line.replace("0.2\t0.3", "-\t-"), line.replace("\t29", "\t30"),
+                line.replace("A\t0.2", "B\t0.2"), line.replace("Save1", "Save2"),
+                line.replace("\t0\t0\tSave1", "\t1\t1\tSave1"))) {
+            require(decoder.parse(changed).equals(MapSession.Frame.parse(changed)), "Every changed field reaches the UI");
+        }
+        decoder.parse(line);
+        for (String invalid : List.of(line.replace("0.2", "-"), line.replace("0.3", "1.1"),
+                line.replace("0.2", "0.2\t"), line.replace("\t29", "\t-1"))) {
+            try {
+                decoder.parse(invalid);
+                throw new AssertionError("A malformed update bypassed validation");
+            } catch (IllegalArgumentException expected) {}
+        }
+        String unowned = regionalLine("Save1", "A", "-", "-", 1, false, 0, "-\t-\t-");
+        decoder.parse(unowned);
+        try {
+            decoder.parse(unowned.replace("A\t-\t-", "A\t0.1\t0.3"));
+            throw new AssertionError("Unowned maps cannot gain a marker through a position update");
+        } catch (IllegalArgumentException expected) {}
+    }
+
+    private static void testRefreshTiming() {
+        MapSession session = new MapSession();
+        String line = regionalLine("Save1", "A", "0.2", "0.3", 1, true, 0, "-\t-\t-");
+        MapSession.Frame.Decoder decoder = new MapSession.Frame.Decoder();
+        MapSession.Frame start = decoder.parse(line);
+        RegionMap.Key key = start.nativeState().key();
+        session.receive(start, 0);
+        session.cache(new RegionMap(key, new byte[0], Map.of("A", RegionMap.Bounds.FULL),
+                Map.of(), RegionMap.Bounds.FULL));
+        MapSession.Frame moved = decoder.parse(line.replace("0.2", "0.4"));
+        require(!session.receive(moved, 1) && session.latestTrailPoint().point().x() == 0.4,
+                "Hidden native motion records the trail without waking the UI");
+        require(session.receive(decoder.parse(line.replace("\t0\t0\tSave1", "\t1\t0\tSave1")), 2)
+                && session.visibleMap(2) != null, "L1 still opens the preview");
+        start = decoder.parse(line);
+        require(session.receive(start, 3) && session.visibleMap(3) == null, "L1 release closes the preview immediately");
+        session.requestOpen();
+        require(session.receive(start, 4) && session.visibleMap(4).pinned(), "A heartbeat can complete a pending open");
+
+        long now = TimeUnit.SECONDS.toNanos(20);
+        long timeout = TimeUnit.MILLISECONDS.toNanos(MapSession.TIMEOUT_MS);
+        long interval = TimeUnit.MILLISECONDS.toNanos(40);
+        for (long time = interval; time <= now; time += interval) {
+            require(!session.receive(decoder.parse(line), time),
+                    "A stationary heartbeat does not wake the UI");
+        }
+        require(session.nextRefreshNanos(now) == timeout, "Each heartbeat renews the timer");
+        MapSession.Frame missing = decoder.parse(line.replace("0.2\t0.3", "-\t-"));
+        require(session.receive(missing, now + 1) && session.visibleMap(now + 1).frame() == start
+                && session.nextRefreshNanos(now + 1) == MapSession.DOOR_GRACE - 1,
+                "Door grace starts at the last stationary sample");
+        require(!session.receive(missing, now + 2)
+                && session.visibleMap(now + MapSession.DOOR_GRACE).frame() == missing,
+                "Repeated missing samples cannot extend the hold");
+        long stale = now + 2 + timeout;
+        require(session.visibleMap(stale).paused() && session.nextRefreshNanos(stale) == Long.MAX_VALUE,
+                "A stalled feed pauses without polling");
+        require(session.receive(missing, stale + 1) && !session.visibleMap(stale + 1).paused(),
+                "Identical data resumes a stalled feed");
     }
 
     private static MapSession.Frame regional(String session, String room, String x, String y, int revision,

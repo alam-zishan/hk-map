@@ -1,6 +1,7 @@
 package dev.hkmap.companion;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,6 +18,7 @@ final class MapSession {
     static final String BUILD_ID = "155C8506C654FB4DB14CC3AA668D029E";
     static final String ENABLED_KEY = "enabled." + PROGRAM_ID;
     static final int TIMEOUT_MS = 1500;
+    private static final long TIMEOUT = TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
     static final long DOOR_GRACE = TimeUnit.MILLISECONDS.toNanos(750);
     private static final Pattern AREA_ID = Pattern.compile("[A-Za-z0-9_ -]{1,48}");
     private static final Pattern AREA_SEPARATOR = Pattern.compile("[_\\s]+");
@@ -31,6 +33,13 @@ final class MapSession {
 
     record Frame(String area, String room, double x, double y, boolean l1, boolean l3,
                  boolean roomCoordinates, NativeState nativeState, KnightJournal.Vitals vitals) {
+        Frame {
+            if (Double.isNaN(x) != Double.isNaN(y)
+                    || (nativeState != null && !nativeState.owned() && !Double.isNaN(x))) {
+                throw new IllegalArgumentException("Invalid map position");
+            }
+        }
+
         static Frame parse(String line) {
             String[] fields = line.split("\t", -1);
             boolean geo = fields[0].equals("HKMAP/5");
@@ -45,9 +54,6 @@ final class MapSession {
             boolean roomCoordinates = fields[0].equals("HKMAP/2");
             double x = coordinate(fields[5], roomCoordinates);
             double y = coordinate(fields[6], roomCoordinates);
-            if (Double.isNaN(x) != Double.isNaN(y)) {
-                throw new IllegalArgumentException("Incomplete position");
-            }
             NativeState nativeState = null;
             if (regional) {
                 RegionMap.Key key = mapKey(fields[9], fields[3], fields[10]);
@@ -57,13 +63,46 @@ final class MapSession {
                 RegionMap.Point shade = RegionMap.Point.parse(fields[14], fields[15]);
                 if (life < 0 || (shadeRoom != null && !validArea(shadeRoom))
                         || (shadeRoom == null) != (shade == null)
-                        || (!owned && (!Double.isNaN(x) || shade != null))) {
+                        || (!owned && shade != null)) {
                     throw new IllegalArgumentException("Invalid regional map state");
                 }
                 nativeState = new NativeState(key, owned, life, shadeRoom, shade);
             }
             return new Frame(fields[3], fields[4], x, y, button(fields[7]), button(fields[8]),
                     roomCoordinates, nativeState, status ? KnightJournal.Vitals.parse(fields) : null);
+        }
+
+        // Each connection keeps only its last validated sample. Reuse the immutable
+        // metadata when everything outside the two position fields matches exactly.
+        static final class Decoder {
+            private Frame frame;
+            private String previous;
+            private int positionStart, positionEnd;
+
+            Frame parse(String line) {
+                if (line.equals(previous)) return frame;
+                if (previous != null && line.regionMatches(0, previous, 0, positionStart)) {
+                    int split = line.indexOf('\t', positionStart);
+                    int end = split < 0 ? -1 : line.indexOf('\t', split + 1);
+                    int suffix = previous.length() - positionEnd;
+                    if (end >= 0 && line.length() - end == suffix
+                            && line.regionMatches(end, previous, positionEnd, suffix)) {
+                        frame = new Frame(frame.area, frame.room,
+                                coordinate(line.substring(positionStart, split), frame.roomCoordinates),
+                                coordinate(line.substring(split + 1, end), frame.roomCoordinates),
+                                frame.l1, frame.l3, frame.roomCoordinates, frame.nativeState, frame.vitals);
+                        previous = line;
+                        positionEnd = end;
+                        return frame;
+                    }
+                }
+                frame = Frame.parse(line);
+                previous = line;
+                positionStart = 0;
+                for (int i = 0; i < 5; i++) positionStart = line.indexOf('\t', positionStart) + 1;
+                positionEnd = line.indexOf('\t', line.indexOf('\t', positionStart) + 1);
+                return frame;
+            }
         }
 
         private static double coordinate(String value, boolean roomCoordinates) {
@@ -139,8 +178,10 @@ final class MapSession {
         return "image." + PROGRAM_ID + "." + area;
     }
 
-    synchronized void receive(Frame next, long now) {
+    // Return true when the UI has new data. Repeated samples still renew freshness.
+    synchronized boolean receive(Frame next, long now) {
         expire(now);
+        boolean changed = next != frame;
         NativeState state = next.nativeState();
         String sessionId = state == null ? null : state.key().session();
         if (!Objects.equals(nativeSession, sessionId)) {
@@ -153,7 +194,7 @@ final class MapSession {
         }
         if (state != null) {
             if (state.life() < life) {
-                return;
+                return false;
             }
             if (state.life() > life) {
                 previous = state.life() - life == 1 ? current : new ArrayDeque<>();
@@ -161,20 +202,9 @@ final class MapSession {
                 life = state.life();
             }
             if (!state.owned()) {
-                maps.keySet().removeIf(key -> key.area().equals(state.key().area()));
-            }
-            RegionMap region = maps.get(state.key());
-            RegionMap.Point projected = new RegionMap.Point(next.x(), next.y());
-            if (state.owned() && region != null && region.contains(next.room(), projected)) {
-                TrailPoint point = new TrailPoint(state.key(), next.room(), projected, now);
-                TrailPoint last = current.peekLast();
-                if (last == null || !last.key().equals(point.key()) || !last.room().equals(point.room())
-                        || Math.hypot((last.point().x() - next.x()) * 1920, (last.point().y() - next.y()) * 1080) >= 7) {
-                    if (current.size() == 4096) {
-                        current.removeFirst();
-                    }
-                    current.addLast(point);
-                }
+                if (changed) maps.keySet().removeIf(key -> key.area().equals(state.key().area()));
+            } else if (addTrailPoint(next, state.key(), now)) {
+                changed = true;
             }
         }
         if (!next.l1()) {
@@ -191,11 +221,35 @@ final class MapSession {
         if (openRequested && state != null && state.owned() && !next.l1() && !next.l3()) {
             pinned = true;
             openRequested = false;
+            changed = true;
         }
         // A held image must never cross a save, revision, ownership, life or Shade change.
-        if (!pinned || (presented != null && !presented.nativeState().equals(state))) presented = null;
+        if (!pinned || (presented != null && !Objects.equals(presented.nativeState(), state))) presented = null;
+        // A stationary Knight may have gone many seconds without a UI refresh.
+        if (next == presented && lastMappedAt == lastFrame) lastMappedAt = now;
+        // Position-only updates still record the trail while the native map is hidden.
+        if (state != null && frame != null && frame.nativeState() == state
+                && !pinned && !openRequested && !frame.l1() && !frame.l3()
+                && !next.l1() && !next.l3()) changed = false;
         frame = next;
         lastFrame = now;
+        return changed;
+    }
+
+    private boolean addTrailPoint(Frame next, RegionMap.Key key, long now) {
+        if (Double.isNaN(next.x())) return false;
+        TrailPoint last = current.peekLast();
+        if (last != null && key.equals(last.key()) && next.room().equals(last.room())
+                && Math.hypot((last.point().x() - next.x()) * 1920, (last.point().y() - next.y()) * 1080) < 7) {
+            return false;
+        }
+        RegionMap region = maps.get(key);
+        if (region == null) return false;
+        RegionMap.Point projected = new RegionMap.Point(next.x(), next.y());
+        if (!region.contains(next.room(), projected)) return false;
+        if (current.size() == 4096) current.removeFirst();
+        current.addLast(new TrailPoint(key, next.room(), projected, now));
+        return true;
     }
 
     synchronized VisibleMap visibleMap(long now) {
@@ -226,6 +280,16 @@ final class MapSession {
     synchronized Frame latestFrame(long now) {
         expire(now);
         return frame;
+    }
+
+    // Called after visibleMap. A held position can expire before the feed does.
+    synchronized long nextRefreshNanos(long now) {
+        if (frame == null) return Long.MAX_VALUE;
+        long delay = TIMEOUT - (now - lastFrame);
+        if (presented != null && presented != frame) {
+            delay = Math.min(delay, DOOR_GRACE - (now - lastMappedAt));
+        }
+        return Math.max(0, delay);
     }
 
     synchronized void cache(RegionMap map) {
@@ -271,23 +335,43 @@ final class MapSession {
     }
 
     synchronized List<TrailPoint> recent(RegionMap.Key key, long now) {
-        var result = new java.util.ArrayList<TrailPoint>();
-        var points = current.descendingIterator();
-        while (points.hasNext() && result.size() < 128) {
-            TrailPoint sample = points.next();
-            if (sample.strength(now) <= 0) break;
-            if (sample.key().equals(key)) result.add(sample);
-        }
+        var result = new ArrayList<TrailPoint>();
+        recent(key, now, result);
         return result;
     }
 
+    synchronized TrailPoint latestTrailPoint() {
+        return current.peekLast();
+    }
+
+    synchronized void recent(RegionMap.Key key, long now, List<TrailPoint> result) {
+        result.clear();
+        var points = current.descendingIterator();
+        while (points.hasNext() && result.size() < 128) {
+            TrailPoint sample = points.next();
+            if (now - sample.time() >= TRAIL_AGE) break;
+            if (sample.key().equals(key)) result.add(sample);
+        }
+    }
+
     synchronized List<TrailPoint> trail(RegionMap.Key key, boolean lastLife) {
-        return (lastLife ? previous : current).stream().filter(point -> point.key().equals(key))
-                .collect(Collectors.toUnmodifiableList());
+        var result = new ArrayList<TrailPoint>();
+        trail(key, lastLife, result);
+        return List.copyOf(result);
+    }
+
+    synchronized void trail(RegionMap.Key key, boolean lastLife, List<TrailPoint> result) {
+        result.clear();
+        for (TrailPoint point : lastLife ? previous : current) {
+            if (point.key().equals(key)) result.add(point);
+        }
     }
 
     synchronized boolean hasPreviousTrail(RegionMap.Key key) {
-        return previous.stream().anyMatch(point -> point.key().equals(key));
+        for (TrailPoint point : previous) {
+            if (point.key().equals(key)) return true;
+        }
+        return false;
     }
 
     synchronized void requestOpen() {
@@ -321,7 +405,7 @@ final class MapSession {
     }
 
     private void expire(long now) {
-        if (frame != null && now - lastFrame >= TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)) {
+        if (frame != null && now - lastFrame >= TIMEOUT) {
             disconnect();
         }
     }
