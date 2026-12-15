@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -352,4 +355,83 @@ func BenchmarkHeartbeat(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestControllerDiscovery(t *testing.T) {
+	root := t.TempDir()
+	add := func(node, name, keys string) {
+		t.Helper()
+		device := filepath.Join(root, node, "device")
+		if err := os.MkdirAll(filepath.Join(device, "capabilities"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(device, "name"), []byte(name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if keys != "" {
+			if err := os.WriteFile(filepath.Join(device, "capabilities", "key"), []byte(keys), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(selection, want string) {
+		t.Helper()
+		path, err := controllerPath(root, selection)
+		if path != want || (err != nil) != (want == "") {
+			t.Fatalf("controller %q returned %q, %v, want %q", selection, path, err, want)
+		}
+	}
+	check("auto", "")
+	add("event1", "Keyboard", "ffff ffffffff\n")
+	add("event2", "L1 only", "40000000000000 0 0 0 0\n")
+	add("event3", "Bad capabilities", "badinput 0 0 0 0\n")
+	add("eventx", "Odin Controller", "")
+	check("", "")
+	const gamepad = "10000 0 2040000000000000 0 0 0 0\n"
+	add("event12", "External pad", gamepad)
+	check("", "/dev/input/event12")
+	check("auto", "/dev/input/event12")
+	check("event1", "")
+	check("../event12", "")
+	check("off", "")
+	add("event4", "Second pad", gamepad)
+	check("auto", "")
+	check("event12", "/dev/input/event12")
+	add("event9", "Odin Controller", "")
+	check("auto", "/dev/input/event9")
+	check("event4", "/dev/input/event4")
+}
+
+func TestControllerEvents(t *testing.T) {
+	var data []byte
+	event := func(kind, code uint16, value uint32) {
+		var record [24]byte
+		binary.LittleEndian.PutUint16(record[16:], kind)
+		binary.LittleEndian.PutUint16(record[18:], code)
+		binary.LittleEndian.PutUint32(record[20:], value)
+		data = append(data, record[:]...)
+	}
+	event(3, 310, 1) // Not EV_KEY.
+	event(1, 310, 1)
+	event(1, 310, 2) // Auto-repeat.
+	event(1, 311, 1)
+	event(1, 317, 1)
+	event(1, 310, 0)
+	path := filepath.Join(t.TempDir(), "event12")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	states := make(chan buttons, 8)
+	if err := readController(path, states); err != io.EOF {
+		t.Fatal(err)
+	}
+	want := []buttons{{l1: true}, {l1: true, l3: true}, {l3: true}, {}} // Disconnect releases L3.
+	if len(states) != len(want) {
+		t.Fatalf("got %d button states", len(states))
+	}
+	for _, expected := range want {
+		if state := <-states; state != expected {
+			t.Fatalf("got %+v, want %+v", state, expected)
+		}
+	}
 }

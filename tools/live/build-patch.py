@@ -144,12 +144,30 @@ def patch_calls(data, calls, base):
     return offsets
 
 
+def llvm_tool(name, explicit=None, objcopy=None):
+    """Use the same LLVM installation for clang, objcopy and readelf when possible."""
+    if explicit:
+        candidates = [explicit]
+    elif objcopy:
+        path = Path(objcopy)
+        # Debian and Ubuntu may install only versioned commands, e.g. llvm-objcopy-20.
+        suffix = path.name[len("llvm-objcopy"):] if path.name.startswith("llvm-objcopy-") else ""
+        candidates = [str(path.with_name(name + suffix)), name + suffix, name]
+    else:
+        candidates = [name, name + "-20"]
+    for candidate in candidates:
+        resolved = shutil.which(candidate)
+        if resolved:
+            return resolved
+    raise SystemExit(f"Cannot find {explicit or name}. Put LLVM's bin directory on PATH.")
+
+
 def compile_c_payload(toolchain, objcopy, folder, source, defines, entry):
     obj = folder / source.with_suffix(".o").name
     subprocess.run([*toolchain, "-std=c11", "-Oz", "-ffreestanding", "-fno-stack-protector",
                     "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
                     *defines, source, "-o", obj], check=True)
-    readelf = Path(shutil.which(objcopy)).with_name("llvm-readelf")
+    readelf = llvm_tool("llvm-readelf", objcopy=objcopy)
     sections = subprocess.check_output([readelf, "--relocations", "--symbols", obj], text=True)
     symbols = dict(
         (fields[-1], int(fields[1], 16))
@@ -222,8 +240,8 @@ def build_resolver_payload(clang, objcopy, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--clang", default="clang")
-    parser.add_argument("--objcopy", default="llvm-objcopy")
+    parser.add_argument("--clang", help="Clang executable. Defaults to the LLVM toolchain containing objcopy.")
+    parser.add_argument("--objcopy", help="LLVM objcopy executable. Defaults to llvm-objcopy or llvm-objcopy-20.")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[2] / "build")
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument("--map-state-probe", action="store_true", help="Log map state and the bench update result.")
@@ -242,6 +260,8 @@ def main():
     probes.add_argument("--capture-camera-probe", action="store_true", help="Create the off-screen camera after activating its private root.")
     probes.add_argument("--capture-compass", action="store_true", help="Capture the native L1 HUD without its baked compass.")
     args = parser.parse_args()
+    args.objcopy = llvm_tool("llvm-objcopy", args.objcopy)
+    args.clang = llvm_tool("clang", args.clang, args.objcopy)
     pinned = args.capture_pinned or args.capture_compass
     trace_capture = args.capture_probe or args.capture_paced or pinned
     visuals = args.capture_visuals or args.capture_mask_probe or args.capture_layer_probe or args.capture_camera_probe

@@ -20,7 +20,7 @@ Knight, Progress, Abilities, Inventory and Charms share one `playerData` snapsho
 
 **Thor 0.6.0.** After a slot 1 reload, the upper display and the panel both showed seven full masks and an empty Soul vessel. The game reported 7/7 health, 0 Lifeblood, 0/66 Soul and 0/33 reserve. The same slot on disk had 0/7 health, 66/66 Soul and 13/33 reserve. The saved Channelled Nail and 13 base damage matched the panel. Checked the expanded and collapsed layouts and the Progress summary.
 
-**Automated tests.** [Status tests](../tests/KnightJournalTest.java#L70) check live values while stationary, pause, resume, switching slots, all five Nail tiers, legacy frames and malformed data. [Relay tests](../tools/live/relay_test.go#L247) cover packing and forwarding. Run from the project root.
+**Automated tests.** [Status tests](../tests/KnightJournalTest.java#L70) check live values while stationary, pause, resume, switching slots, all five Nail tiers, legacy frames and malformed data. [Relay tests](../tools/live/relay_test.go#L250) cover packing and forwarding. Run from the project root.
 
 ```sh
 HK_MAP_PACKAGE=dev.hkmap.atlas sh build.sh

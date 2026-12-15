@@ -28,11 +28,12 @@ def main():
     images = {}
     revision = None
     profile = None
-    for line in args.relay_log.read_text().splitlines():
+    # Setup appends to the same log across restarts. Old releases may lack roots.
+    lines = args.relay_log.read_text().splitlines()
+    start = next((i for i in reversed(range(len(lines)))
+                  if "HK Map relay started" in lines[i] or "New map session" in lines[i]), 0)
+    for line in lines[start:]:
         registration = re.search(r"Registered area=.* profile=(\d+) epoch=(\d+)", line)
-        if "HK Map relay started" in line or "New map session" in line:
-            images.clear()
-            profile = revision = None
         if registration:
             if registration.groups() != profile:
                 images.clear()
