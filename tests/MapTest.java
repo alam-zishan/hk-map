@@ -78,6 +78,7 @@ public final class MapTest {
         testAtlas();
         testWorldInk();
         testRoomGuide();
+        testRouteProgress();
         testViewportGestures();
         testMapPresets();
         testImageTransport();
@@ -249,13 +250,47 @@ public final class MapTest {
                 Map.of("a", a, "b", b), Map.of("a", List.of("b")));
         RoomGuide g = new RoomGuide(320, 200, (x, y) -> y < 50 || x < 110 ? 0xff333344 : 0);
         RegionMap.Point from = new RegionMap.Point(.2, .7), to = new RegionMap.Point(.83, .17);
-        List<RegionMap.Point> line = g.line(region, List.of("a", "b"), from, to);
+        List<RegionMap.Point> line = g.plan(region, List.of("a", "b"), from, to).points();
         require(line.get(0).equals(from) && line.get(line.size() - 1).equals(to),
                 "A route connects the Knight to the actual target");
         require(line.stream().anyMatch(point -> point.x() == .5 && point.y() < .25),
                 "A tall shaft joins the upper passage instead of cutting across the empty middle");
-        require(g.line(region, List.of(), from, to).isEmpty(), "Unknown crossings never get a guide");
-        require(g.line(region, List.of("b"), to, to).get(1).equals(to), "The target can be in this room");
+        // A two-pixel vertical adjustment at the exit is inside the buffer.
+        RoomGuide flat = new RoomGuide(1920, 1080, (x, y) -> y == 538 || x == 960 ? 0xff333344 : 0);
+        RoomGuide.Plan straight = flat.plan(region, List.of("a", "b"), pixel(906, 538), pixel(1020, 540));
+        require(straight.exit() == 1 && straight.locate("a", pixel(958, 538)).direction().equals("Head right →"),
+                "Sub-buffer offsets at doors do not create a spurious turn");
+        require(g.plan(region, List.of(), from, to) == null, "Unknown crossings never get a guide");
+        require(g.plan(region, List.of("b"), to, to).target().equals(to), "The target can be in this room");
+    }
+
+    private static RegionMap.Point pixel(double x, double y) {
+        return new RegionMap.Point(x / 1920, y / 1080);
+    }
+
+    private static void testRouteProgress() {
+        // Crystal Peak, an upward entry followed by a right turn. The last
+        // segment doubles back nearby in another room and must never match.
+        String room = "Mines_13";
+        List<RegionMap.Point> path = List.of(pixel(910, 464), pixel(910, 440),
+                pixel(1015, 440), pixel(960, 439));
+        RoomGuide.Plan guide = new RoomGuide.Plan(room, path, 2, 1920, 1080);
+        require(guide.locate(room, pixel(910, 462)).direction().equals("Head up ↑"), "Approach the bend");
+        require(guide.locate(room, pixel(912, 449)).next() == 2, "Accept a near miss at the bend");
+        RoomGuide.Progress ahead = guide.locate(room, pixel(962, 439));
+        require(ahead.next() == 2 && ahead.direction().equals("Head right →"), "Skip a passed bend");
+        require(guide.locate(room, pixel(982, 448)).next() == 2, "Allow movement alongside the route");
+        require(guide.locate(room, pixel(1016, 439)).direction().equals("Head right →"),
+                "Do not turn around at an estimated exit");
+        require(guide.locate(room, pixel(932, 439)).dx() > ahead.dx(), "Backing up lengthens the line");
+        require(guide.locate(room, pixel(911, 460)).next() == 1, "Restore the corner on backtracking");
+        require(guide.locate(room, pixel(962, 439)).equals(ahead), "Rejoin after reversing");
+        require(guide.locate("Mines_20", pixel(962, 439)) == null, "Reject stale room geometry");
+        require(guide.locate(room, pixel(Double.NaN, 0)) == null, "No progress from a missing marker");
+        RoomGuide.Plan local = new RoomGuide.Plan(room, path.subList(0, 3), 2, 1920, 1080);
+        require(local.locate(room, pixel(1015, 440)).dx() == 0, "Stop at the actual tap inside the room");
+        RoomGuide.Plan same = new RoomGuide.Plan(room, List.of(path.get(0), path.get(0)), 1, 1920, 1080);
+        require(same.locate(room, path.get(0)).dy() == 0, "Zero-length guide is stable");
     }
 
     private static void testImageTransport() throws Exception {

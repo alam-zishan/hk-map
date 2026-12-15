@@ -20,6 +20,10 @@ final class RoomGuide {
         this.pixel = pixel;
     }
 
+    private static double tolerance(int height) {
+        return 12.0 * height / 1080;
+    }
+
     private int penalty(double x, double y) {
         if (x < 0 || y < 0 || x > 1 || y > 1) return 9;
         int p = pixel.applyAsInt(Math.min(width - 1, (int) (x * width)),
@@ -67,8 +71,56 @@ final class RoomGuide {
         return cost;
     }
 
-    List<Point> line(RegionMap region, List<String> rooms, Point start, Point target) {
-        if (rooms.isEmpty()) return List.of();
+    // The next index is a view into an intact plan. It can move backwards too.
+    record Progress(int next, double dx, double dy) {
+        String direction() {
+            if (dx == 0 && dy == 0) return "At exit";
+            return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "Head right →" : "Head left ←")
+                    : (dy > 0 ? "Head down ↓" : "Head up ↑");
+        }
+    }
+
+    record Plan(String room, List<Point> points, int exit, int width, int height) {
+        Point target() { return points.get(points.size() - 1); }
+
+        Progress locate(String currentRoom, Point knight) {
+            if (!room.equals(currentRoom) || !Bounds.FULL.contains(knight)) return null;
+            // Use capture pixels, independent of the zoom or the device display.
+            double radius = tolerance(height);
+            double best = Double.POSITIVE_INFINITY;
+            int next = 1;
+            // Only the current room's legs qualify. Neighbouring corridors may
+            // overlap in the artwork. Only the game's scene change advances rooms.
+            for (int i = 1; i <= exit; ++i) {
+                Point a = points.get(i - 1), b = points.get(i);
+                double x = (knight.x() - a.x()) * width, y = (knight.y() - a.y()) * height;
+                double dx = (b.x() - a.x()) * width, dy = (b.y() - a.y()) * height;
+                double length2 = dx * dx + dy * dy;
+                double t = length2 == 0 ? 0 : Math.max(0, Math.min(1, (x * dx + y * dy) / length2));
+                double distance = Math.hypot(x - t * dx, y - t * dy);
+                // At a bend both legs can be close. Prefer the outgoing leg,
+                // even when the player cut the corner or jumped over the turn.
+                if (distance <= radius || distance < best) {
+                    best = distance;
+                    next = i;
+                }
+            }
+            Point goal = points.get(next);
+            double dx = (goal.x() - knight.x()) * width, dy = (goal.y() - knight.y()) * height;
+            if (next == exit && exit < points.size() - 1 && Math.hypot(dx, dy) <= radius) {
+                // The exit is estimated. Hold the approach heading at the seam
+                // instead of pointing back at it while waiting for a room change.
+                Point previous = points.get(exit - 1);
+                dx = (goal.x() - previous.x()) * width;
+                dy = (goal.y() - previous.y()) * height;
+            }
+            return new Progress(next, dx, dy);
+        }
+    }
+
+    Plan plan(RegionMap region, List<String> rooms, Point start, Point target) {
+        if (rooms.isEmpty()) return null;
+        int exit = 0;
         List<Point> points = new ArrayList<>();
         points.add(start);
         for (int i = 1; i <= rooms.size(); ++i) {
@@ -84,9 +136,13 @@ final class RoomGuide {
                     elbow = corner;
                 }
             }
-            if (elbow != null) points.add(elbow);
+            // Small offsets in the wall art can produce a tiny turn at an
+            // otherwise straight door. Keep the approach direction in that case.
+            if (elbow != null && Math.min(Math.abs(a.x() - b.x()) * width,
+                    Math.abs(a.y() - b.y()) * height) > tolerance(height)) points.add(elbow);
             points.add(b);
+            if (i == 1) exit = points.size() - 1;
         }
-        return List.copyOf(points);
+        return new Plan(rooms.get(0), List.copyOf(points), exit, width, height);
     }
 }

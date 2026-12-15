@@ -1,6 +1,6 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.4.0 build.
+See [current features and device checks](FEATURES.md) for the live 0.4.1 build.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
@@ -152,7 +152,7 @@ The renderer draws no regional image for an unowned area and accepts routes only
 **Route here** selects the room under a tap and offers up to three paths through known, directed passages.
 **Route to Shade** appears when an active Shade is visible and the feed supplies a current position.
 **Previous life** shows the prior trail for the active image revision.
-A line connects the Knight to the destination. An arrow indicates the next direction.
+A line connects the Knight to the destination. The line shortens as you move forward and grows back when you retrace your steps. The arrow and text indicate the next direction.
 The guide uses recorded room crossings and estimates turns from room bounds and artwork. Exact door locations remain unknown.
 
 ## Regional demo

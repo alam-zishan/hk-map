@@ -1,6 +1,6 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.4.0](../FEATURES.md) has three runtime components on the AYN Thor.
+[HK Map Atlas 0.4.1](../FEATURES.md) has three runtime components on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
@@ -156,7 +156,7 @@ The relay clears these records at a session change.
 The app caches two decoded area images at about 7.91 MiB each.
 World decodes on a worker thread, trims detached Quick Map lettering on a copy and draws cropped tiles at their native positions.
 Screen-space area labels avoid each other and the two markers. The original area PNG remains intact. [World rendering](../src/dev/hkmap/companion/WorldAtlas.java)
-Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
+Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. Each position update projects onto the current room’s segments. The app keeps the original points so backtracking reveals the path again. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
 
 While the map is visible, the app checks for updates about every 16 milliseconds.
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.

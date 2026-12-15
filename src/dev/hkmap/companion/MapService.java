@@ -310,7 +310,8 @@ public final class MapService extends Service {
         private Thread atlasWorker;
         private int atlasCount;
         private RegionMap.Point tapPoint;
-        private List<RegionMap.Point> guide = List.of();
+        private RoomGuide.Plan guide;
+        private RoomGuide.Progress progress;
         private final Path line = new Path();
         private final Paint gold = new Paint(Paint.ANTI_ALIAS_FLAG);
         private long fadeUntil;
@@ -446,10 +447,10 @@ public final class MapService extends Service {
                 resetNavigation();
             } else if (destination != null && (originChanged || hadLocation != canNavigate())) {
                 calculateRoutes();
-            }
-            if (routingToShade && !guide.isEmpty()
-                    && !guide.get(guide.size() - 1).equals(frame.nativeState().shade())) {
+            } else if (routingToShade && guide != null && !guide.target().equals(frame.nativeState().shade())) {
                 rebuildGuide();
+            } else if (changed && guide != null) {
+                updateProgress();
             }
             if (showHistory && !shadeVisible()) {
                 showHistory = false;
@@ -589,22 +590,13 @@ public final class MapService extends Service {
                     status = crossings == 0 ? (routingToShade ? "Your Shade is in this room" : "Destination room reached")
                             : (routingToShade ? "To your Shade" : "To selected room")
                                     + "  ·  " + crossings + (crossings == 1 ? " room away" : " rooms away")
-                                    + "  ·  " + nextDirection(route);
+                                    + (progress == null ? "" : "  ·  " + progress.direction());
                 }
             }
             if (!status.contentEquals(routeStatus.getText())) {
                 routeStatus.setText(status);
             }
             routeStatus.setVisibility((world != null || ready) && !status.isEmpty() ? View.VISIBLE : View.GONE);
-        }
-
-        private String nextDirection(List<String> route) {
-            RegionMap.Point here = new RegionMap.Point(frame.x(), frame.y());
-            RegionMap.Point there = guide.size() > 1 ? guide.get(1) : region.rooms().get(route.get(1)).center();
-            double dx = (there.x() - here.x()) * bitmap.getWidth();
-            double dy = (there.y() - here.y()) * bitmap.getHeight();
-            return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "Head right →" : "Head left ←")
-                    : (dy > 0 ? "Head down ↓" : "Head up ↑");
         }
 
         private void toggleWorld() {
@@ -665,7 +657,8 @@ public final class MapService extends Service {
             matches = List.of();
             destination = null;
             routes = List.of();
-            guide = List.of();
+            guide = null;
+            progress = null;
             showHistory = false;
             routingToShade = false;
         }
@@ -699,20 +692,26 @@ public final class MapService extends Service {
         }
 
         private void rebuildGuide() {
-            guide = List.of();
+            guide = null;
+            progress = null;
             if (routes.isEmpty()) return;
             RoomGuide geometry = new RoomGuide(bitmap.getWidth(), bitmap.getHeight(), bitmap::getPixel);
-            guide = geometry.line(region, routes.get(routeIndex), new RegionMap.Point(frame.x(), frame.y()),
+            guide = geometry.plan(region, routes.get(routeIndex), new RegionMap.Point(frame.x(), frame.y()),
                     routingToShade ? frame.nativeState().shade() : tapPoint);
+            updateProgress();
+        }
+
+        private void updateProgress() {
+            progress = canNavigate() ? guide.locate(frame.room(), new RegionMap.Point(frame.x(), frame.y())) : null;
         }
 
         private void fitGuide() {
-            if (guide.isEmpty() || region.world() == null || getWidth() == 0 || getHeight() == 0) return;
+            if (guide == null || region.world() == null || getWidth() == 0 || getHeight() == 0) return;
             following = false;
             resetViewport();
             RegionMap.Viewport base = mapViewport();
             double left = 1, top = 1, right = 0, bottom = 0;
-            for (RegionMap.Point p : guide) {
+            for (RegionMap.Point p : guide.points()) {
                 left = Math.min(left, p.x());
                 top = Math.min(top, p.y());
                 right = Math.max(right, p.x());
@@ -1051,7 +1050,7 @@ public final class MapService extends Service {
         private void drawRoomChoices(Canvas canvas) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(2));
-            if (!guide.isEmpty()) drawGuide(canvas);
+            if (progress != null) drawGuide(canvas);
             if (!matches.isEmpty()) {
                 drawRoom(canvas, matches.get(matchIndex), 0xfff9db9a);
             }
@@ -1060,31 +1059,28 @@ public final class MapService extends Service {
 
         private void drawGuide(Canvas canvas) {
             line.rewind();
-            float x = (float) viewport.x(frame.x()), y = (float) viewport.y(frame.y());
+            float startX = (float) viewport.x(frame.x()), startY = (float) viewport.y(frame.y());
+            float x = startX, y = startY;
             line.moveTo(x, y);
-            float arrowX = 0, arrowY = 0, angle = Float.NaN;
-            for (int i = 1; i < guide.size(); ++i) {
-                RegionMap.Point p = guide.get(i);
-                float nx = (float) viewport.x(p.x()), ny = (float) viewport.y(p.y());
-                line.lineTo(nx, ny);
-                double length = Math.hypot(nx - x, ny - y);
-                if (Float.isNaN(angle) && length > dp(23)) {
-                    float f = (float) Math.min(.65, dp(35) / length);
-                    arrowX = x + f * (nx - x);
-                    arrowY = y + f * (ny - y);
-                    angle = (float) Math.toDegrees(Math.atan2(ny - y, nx - x));
-                }
-                x = nx;
-                y = ny;
+            for (int i = progress.next(); i < guide.points().size(); ++i) {
+                RegionMap.Point p = guide.points().get(i);
+                x = (float) viewport.x(p.x());
+                y = (float) viewport.y(p.y());
+                line.lineTo(x, y);
             }
             gold.setStyle(Paint.Style.STROKE);
             gold.setStrokeCap(Paint.Cap.ROUND);
             gold.setStrokeJoin(Paint.Join.ROUND);
             strokeGuide(canvas);
-            if (!Float.isNaN(angle)) {
+            // Keep the chevron on the same bearing as the text, even when
+            // the next segment is very short at the overview zoom.
+            double scale = (viewport.x(1) - viewport.x(0)) / bitmap.getWidth();
+            double length = Math.hypot(progress.dx(), progress.dy()) * scale;
+            if (length > 0 && (progress.next() < guide.points().size() - 1 || length > dp(23))) {
                 canvas.save();
-                canvas.translate(arrowX, arrowY);
-                canvas.rotate(angle);
+                canvas.translate(startX, startY);
+                canvas.rotate((float) Math.toDegrees(Math.atan2(progress.dy(), progress.dx())));
+                canvas.translate((float) Math.min(dp(35), Math.max(dp(15), length * .6)), 0);
                 line.rewind();
                 line.moveTo(-dp(3), -dp(4));
                 line.lineTo(dp(2), 0);

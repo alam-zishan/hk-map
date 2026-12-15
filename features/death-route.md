@@ -7,7 +7,7 @@ Keep the current life's trail and the previous life's trail.
 
 ## Companion status
 
-Atlas 0.4.0 projects the active Shade from the game into the current owned map. The Thor displayed the correct marker and a four-room guide to an existing Shade in Crystal Peak. The relay infers life changes from health. A fresh death, Jiji and recovery still need live verification.
+Atlas 0.4.1 projects the active Shade from the game into the current owned map. The Thor displayed the correct marker and a four-room guide to an existing Shade in Crystal Peak. The relay infers life changes from health. A fresh death, Jiji and recovery still need live verification.
 See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
 ## What the game can tell us
