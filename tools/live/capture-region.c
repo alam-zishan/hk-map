@@ -90,7 +90,7 @@ CaptureObjects prepare_region(uintptr_t main, Object map, uint64_t revision, Obj
     Object (*const text_renderer)(Object, Object) = (void *)(main + 0x26d0e4);
     void (*const update_text_mesh)(Object, Object) = (void *)(main + 0x26dc00);
 
-    const unsigned area_field = *(const unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_ROOT);
+    const unsigned area_field = 0x78 + 8 * (unsigned)(revision >> 56);
     Object area = field(map, area_field);
     Object player = field(map, 0x20);
     Object *sprite_slot = *(Object **)(main + 0x2431858);
@@ -205,10 +205,43 @@ CaptureObjects prepare_region(uintptr_t main, Object map, uint64_t revision, Obj
     ((void (*)(Object, Color *, Object))(main + 0xa55870))(camera, &transparent, 0);
     ((void (*)(uintptr_t, Object, Object, uint64_t))(main + 0x30f68c0))(
         main, camera, object_transform(copy, 0), revision);
+    // Send the calibrated bounds of the PNG independently of the active room.
+    Vector3 (*const local_position)(Object, Object) = (void *)(main + 0x9ec1f8);
+    Vector3 origin = local_position(object_transform(area, 0), 0);
+    float *placement = (float *)(main + HK_MAP_PREFETCH + 4);
+    __builtin_memcpy(placement, (void *)(main + HK_MAP_PROJECTION + 16 * ((revision >> 56) - 1)), 16);
+    placement[4] = origin.x;
+    placement[5] = origin.y;
     return (CaptureObjects){root, camera};
 
 failed:
     set_active(root, false, 0);
     destroy(0, root, 0);
     return (CaptureObjects){0, 0};
+}
+
+// Fill the atlas in the background, with the live area's capture taking priority.
+// Map field order for 1.3.2.9, indexed by the native GameMap field at 0x80 + i*8.
+void select_tile(uintptr_t main, Object hero) {
+    unsigned *tile = (unsigned *)(main + HK_MAP_PREFETCH);
+    *tile = 0;
+    unsigned slot = *(unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_SLOT);
+    Object player = field(hero, 0x480);
+    if (!slot || !player) return;
+    Object mapped = field(player, 0xac8);
+    if (!mapped) return;
+    uint64_t key = *(unsigned *)((uintptr_t)mapped + 0x1c)
+                    | (uint64_t)*(unsigned *)(main + HK_MAP_SAVE_EPOCH) << 32;
+    uint64_t *done = (uint64_t *)(main + HK_MAP_COMPLETED_REVISIONS);
+    if (done[slot-1] != (key | (uint64_t)slot << 56)) return;
+    const uint8_t *flags;
+    __asm__("adr %0, 1f\nb 2f\n"
+            "1: .byte 13,6,10,1,8,9,3,5,2,11,4,12,0,7\n.p2align 2\n2:" : "=r"(flags));
+    for (unsigned i = 0; i < HK_MAP_CACHE_SIZE; i++) {
+        if (*(uint8_t *)((uintptr_t)player + 0xb03 + flags[i]) &&
+            done[i] != (key | (uint64_t)(i+1) << 56)) {
+            *tile = i+1;
+            break;
+        }
+    }
 }

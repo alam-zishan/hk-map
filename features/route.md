@@ -6,10 +6,8 @@ Keep touch on the lower display and gamepad control with Hollow Knight in stock 
 
 ## Companion status
 
-Version 0.3.0 selects rooms by their bounds and searches up to three loop-free routes over the directed passages from the regional feed.
-The Thor test used a generated room graph.
-The first implementation highlights rooms and counts crossings.
-The live game still needs a source for visible room bounds, door locations, and current passage access.
+Atlas 0.4.0 reads visible room bounds from the live game and searches up to three directed routes using observed crossings. Tap a room to see a gold guide, a direction arrow and the number of rooms left. Verified on the Thor in Crystal Peak. Turns are estimates. Door IDs, access rules and cross-area paths remain open.
+See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
 ## Sources for the room graph
 

@@ -24,7 +24,7 @@ RESOLVER_BUILD = "0923E361F72CAD629BD0149FC54D62255DF7A871"
 RESOLVER_PADDING = 0x17A0
 RESOLVER_BASE = -0x4000
 RESOLVER_PADDING_END = 0x2000
-REGION_MAGIC = 0x484B4D36
+REGION_MAGIC = 0x484B4D37
 BENCH_HOOK = 0x7BFD98
 DEBUG_LOG = 0x2D18000 + 0xA9DF4
 SOCKET_INIT_CHECK = 0xB4D3B8
@@ -189,13 +189,15 @@ def build_project_payload(clang, objcopy, folder, visuals, compass):
                                 0x88E1C0, 0x9734F8), start=0x70))
         calls[0x78] = DEBUG_LOG
     if compass:
+        calls[0x5C] = PADDING + 0x748
+        calls[0x86] = PADDING + 0x790
         calls[0x80] = marker_base + symbols["calibrate_region"]
         calls[0x84] = marker_base + symbols["publish_position"]
     patch_calls(code, calls, SDK_STATE_ENTRY)
     code += marker
     if SDK_PADDING + len(code) > SDK_PADDING_END:
-        raise ValueError("Projection code exceeds the verified SDK executable padding")
-    return code
+        raise ValueError(f"Projection needs {len(code)} of {SDK_PADDING_END - SDK_PADDING} bytes")
+    return code, marker_base + symbols["project_marker"]
 
 
 def build_render_payload(clang, objcopy, folder):
@@ -204,7 +206,8 @@ def build_render_payload(clang, objcopy, folder):
     payload = struct.pack("<I", REGION_MAGIC) + code
     if RENDER_PADDING + len(payload) > RENDER_PADDING_END:
         raise ValueError(f"Renderer needs {len(payload)} bytes of subsdk0 padding")
-    return payload, RENDER_BASE + RENDER_PADDING + 4 + symbols["prepare_region"]
+    base = RENDER_BASE + RENDER_PADDING + 4
+    return payload, base + symbols["prepare_region"], base + symbols["select_tile"]
 
 
 def build_resolver_payload(clang, objcopy, folder):
@@ -279,12 +282,12 @@ def main():
         if args.capture_compass:
             command.append("-DHK_MAP_CAPTURE_COMPASS")
             resolver, resolver_entry = build_resolver_payload(args.clang, args.objcopy, Path(temporary))
-            render, render_entry = build_render_payload(args.clang, args.objcopy, Path(temporary))
+            render, render_entry, tile_entry = build_render_payload(args.clang, args.objcopy, Path(temporary))
         if project_mode:
             command.append("-DHK_MAP_CAPTURE_PROJECT")
             if visuals:
                 command.append("-DHK_MAP_CAPTURE_VISUALS")
-            project = build_project_payload(args.clang, args.objcopy, Path(temporary), visuals, args.capture_compass)
+            project, project_entry = build_project_payload(args.clang, args.objcopy, Path(temporary), visuals, args.capture_compass)
         if args.capture_mask_probe:
             command.append("-DHK_MAP_CAPTURE_WIDE_MASK")
         if args.capture_layer_probe:
@@ -334,10 +337,13 @@ def main():
     if args.capture_compass:
         for index in (0x21, 0x55, *range(0x23, 0x2f)):
             del calls[index]
+        del calls[0x22]
+        calls[0x89] = tile_entry
         calls[0x81] = render_entry
         calls[0x52] = 0x6F2BA0
         calls[0x83] = DEBUG_LOG
         calls[0x85] = resolver_entry
+        calls[0x87] = calls[0x88] = project_entry
     offsets = patch_calls(data, calls, PADDING)
 
     entries = [record(HOOK, branch(HOOK, PADDING)), record(PADDING, data)]

@@ -4,7 +4,7 @@ HK Map gives Hollow Knight a dedicated map screen on the AYN Thor.
 You can pin the game's own area map to the lower display, release L1, and keep playing on the upper display.
 The lower map stays open and updates the Knight's position.
 
-This document describes HK Map 0.3.8.
+This document records the 0.3.8 design. See [current features](../FEATURES.md) for the live Atlas build.
 The [architecture and run guide](architecture.md) explains the implementation and installation.
 
 ## The player experience

@@ -55,8 +55,7 @@ void publish_position(uintptr_t main, const char *data, uintptr_t length, uint32
 }
 
 typedef struct {
-    uint64_t revision;
-    Vector3 origin, horizontal, vertical;
+    float x, y, dx, dy;
 } MapProjection;
 
 _Static_assert(sizeof(MapProjection) * HK_MAP_CACHE_SIZE == HK_MAP_COMPLETED_REVISIONS - HK_MAP_PROJECTION,
@@ -78,7 +77,7 @@ static bool native_object(Object object) {
 
 uint64_t project_marker(uintptr_t main, Object hero,
 #ifdef HK_MAP_CAPTURE_COMPASS
-                        unsigned region, uint64_t revision,
+                        unsigned region, uint64_t revision, float *layout, Object lookup,
 #endif
                         float hero_x, float hero_y) {
     Object (*const get_component)(Object, Object) = (void *)(main + 0x9926bc);
@@ -97,12 +96,12 @@ uint64_t project_marker(uintptr_t main, Object hero,
 
     Object manager = field(hero, 0x448); // HeroController.gm
     Object player = field(hero, 0x480); // HeroController.playerData
-    if (!manager || !player || !*(const bool *)((uintptr_t)player + 0x3e2)) {
-        return UINT64_MAX; // PlayerData.equippedCharm_2 is Wayward Compass.
-    }
+#ifndef HK_MAP_CAPTURE_COMPASS
+    if (!manager || !player) return UINT64_MAX;
+#endif
 #ifdef HK_MAP_CAPTURE_COMPASS
     const MapProjection *projection = capture_projection(main, region);
-    if (projection->revision != revision || !(projection->origin.z > 0)) {
+    if (((uint64_t *)(main + HK_MAP_COMPLETED_REVISIONS))[region - 1] != revision) {
         return UINT64_MAX;
     }
 #else
@@ -112,6 +111,9 @@ uint64_t project_marker(uintptr_t main, Object hero,
         return UINT64_MAX;
     }
 #endif
+#ifdef HK_MAP_CAPTURE_COMPASS
+    Object game_map = field((Object)(main + HK_MAP_ACTIVE), 16);
+#else
     Object map = field(manager, 0x98); // GameManager.gameMap
     Object map_method = *(Object *)(main + 0x2567f50);
     if (!native_object(map) || !map_method) {
@@ -121,6 +123,7 @@ uint64_t project_marker(uintptr_t main, Object hero,
     if (!native_object(game_map)) {
         return UINT64_MAX;
     }
+#endif
 #ifdef HK_MAP_CAPTURE_COMPASS
     Object area = field(game_map, *(const unsigned *)(main + HK_MAP_ACTIVE + HK_MAP_ACTIVE_ROOT));
 #else
@@ -138,6 +141,18 @@ uint64_t project_marker(uintptr_t main, Object hero,
         return UINT64_MAX;
     }
     Object area_transform = object_transform(area, 0);
+#ifdef HK_MAP_CAPTURE_COMPASS
+    if (!native_object(area_transform)) return UINT64_MAX;
+    Vector3 area_pos = local_position(area_transform, 0);
+    *(MapProjection *)layout = *projection;
+    layout[4] = area_pos.x;
+    layout[5] = area_pos.y;
+#endif
+#ifdef HK_MAP_CAPTURE_COMPASS
+    if (lookup) scene = lookup;
+    else
+#endif
+    if (!*(const bool *)((uintptr_t)player + 0x3e2)) return UINT64_MAX;
     Object room_transform = native_object(area_transform) ? find(area_transform, scene, 0) : 0;
     if (!native_object(room_transform)) {
         return UINT64_MAX;
@@ -163,14 +178,16 @@ uint64_t project_marker(uintptr_t main, Object hero,
         -1,
     };
 #ifdef HK_MAP_CAPTURE_COMPASS
-    const Vector3 origin = projection->origin;
-    const Vector3 horizontal = projection->horizontal;
-    const Vector3 vertical = projection->vertical;
-    marker = (Vector3){
-        origin.x + marker.x * (horizontal.x - origin.x) + marker.y * (vertical.x - origin.x),
-        origin.y + marker.x * (horizontal.y - origin.y) + marker.y * (vertical.y - origin.y),
-        origin.z,
-    };
+    marker.x = projection->x + marker.x * projection->dx;
+    marker.y = projection->y + marker.y * projection->dy;
+    marker.z = 1;
+    if (lookup) {
+        *(Object *)(layout + 16) = lookup;
+        layout[6] = room_pos.x;
+        layout[7] = room_pos.y;
+        layout[8] = bounds.extents.x;
+        layout[9] = bounds.extents.y;
+    }
 #else
     Object map_transform = component_transform(game_map, 0);
     if (!native_object(map_transform)) {
@@ -195,9 +212,9 @@ void calibrate_region(uintptr_t main, Object camera, Object area_transform, uint
     Vector3 (*const transform_point)(Object, Vector3, Object) = (void *)(main + 0x9eddb4);
     Vector3 (*const viewport_point)(Object, Vector3, Object) = (void *)(main + 0xa563d0);
     MapProjection *projection = capture_projection(main, (unsigned)(revision >> 56));
-    projection->origin = viewport_point(camera, transform_point(area_transform, (Vector3){0, 0, -1}, 0), 0);
-    projection->horizontal = viewport_point(camera, transform_point(area_transform, (Vector3){1, 0, -1}, 0), 0);
-    projection->vertical = viewport_point(camera, transform_point(area_transform, (Vector3){0, 1, -1}, 0), 0);
-    projection->revision = revision;
+    // The private orthographic camera has no rotation.
+    Vector3 start = viewport_point(camera, transform_point(area_transform, (Vector3){0, 0, -1}, 0), 0);
+    Vector3 end = viewport_point(camera, transform_point(area_transform, (Vector3){1, 1, -1}, 0), 0);
+    *projection = (MapProjection){start.x, start.y, end.x - start.x, end.y - start.y};
 }
 #endif
