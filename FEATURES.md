@@ -81,3 +81,9 @@ Values can lag behind play until the next save. Missing data stays unknown. One 
 [NpcJournal.npcs](src/dev/hkmap/companion/NpcJournal.java#L200) lists known residents and travellers first. [The catalog](src/dev/hkmap/companion/NpcJournal.java#L62) covers 39 entries across both game modes. Open shops can appear anonymously. Unconfirmed people stay behind `???`. Locations are general clues. They do not track movement. [Sources and limits](features/npc-journal.md).
 
 **Local checks.** Java 17 tests passed for [privacy and order](tests/NpcJournalTest.java#L18), [milestones](tests/NpcJournalTest.java#L37), [numeric limits](tests/NpcJournalTest.java#L50) and [all 72 fields](tests/NpcJournalTest.java#L65). Field types matched one Switch sample. Live interaction updates still need a device check.
+
+## Charm illustrations
+
+[CharmInk.draw](src/dev/hkmap/companion/CharmInk.java#L117) draws original enamel miniatures in a transparent 64 × 64 square. [Eight settings](src/dev/hkmap/companion/CharmInk.java#L21), [twelve gem colors](src/dev/hkmap/companion/CharmInk.java#L35) and [hand-drawn symbols](src/dev/hkmap/companion/CharmInk.java#L166) cover the 40 slots, six alternate forms and two labels for uncertain forms. The caller controls size and dimming. Unknown names return false without drawing.
+
+**Checks.** Compiled against Android 35. [CharmInkTest.main](tests/CharmInkTest.java#L9) passed for all 48 names and rejected unrelated entries. A local Java2D preview checked the drawings at 38, 80 and 112 pixels and confirmed the canvas transform stayed intact. Android rendering and dimming still need a device check.
