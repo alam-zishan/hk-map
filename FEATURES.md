@@ -59,3 +59,9 @@ For battle history, distinguish prior victories from attempts observed since tra
 [BossJournal.bosses](src/dev/hkmap/companion/BossJournal.java#L215) groups 47 fights by victory, encounter or `???`. A room visit or unlocked arena reveals nothing. Switch 1.3.2.9 has 40 of these fights. The seven Godmaster entries stay hidden on that patch. Only two dream fights store win counts. Attempts, falls and times remain unknown. [Save fields](src/dev/hkmap/companion/BossJournal.java#L202) · [Decision rules](src/dev/hkmap/companion/BossJournal.java#L233) · [Evidence and limits, includes spoilers](features/boss-journal.md)
 
 **Automated.** Java 17 [BossJournalTest.main](tests/BossJournalTest.java#L13) passed for 47 entries, 44 Hall of Gods statues and 222 save keys. **Offline.** One read-only Switch save yielded 12 victories and 35 hidden entries. **Device.** Fight triggers and profile changes still need live checks.
+
+## Boss illustrations
+
+[BossInk.draw](src/dev/hkmap/companion/BossInk.java#L30) draws an original portrait for each of the [47 revealed boss names](src/dev/hkmap/companion/BossInk.java#L57). It uses a transparent 64-unit square. The caller sets the size. Hidden entries and unknown names draw nothing. The [path cache](src/dev/hkmap/companion/BossInk.java#L42) holds only requested designs and keeps no progress or save data.
+
+**Automated.** Compiled with Java 17 and Android 35. [BossInkTest.main](tests/BossInkTest.java#L10) passed for the full roster and hidden names. **Desktop preview.** A temporary Java2D renderer checked the shapes at 38 and 80 pixels. All 94 renders were distinct and stayed in bounds. **Device.** Android rendering at both sizes still needs a live check.
