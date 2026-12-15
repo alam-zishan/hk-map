@@ -1,6 +1,6 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.4.0 build.
+See [current features and device checks](FEATURES.md) for the live 0.4.2 build.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
@@ -152,7 +152,7 @@ The renderer draws no regional image for an unowned area and accepts routes only
 **Route here** selects the room under a tap and offers up to three paths through known, directed passages.
 **Route to Shade** appears when an active Shade is visible and the feed supplies a current position.
 **Previous life** shows the prior trail for the active image revision.
-A line connects the Knight to the destination. An arrow indicates the next direction.
+A line connects the Knight to the destination. The line shortens as you move forward and grows back when you retrace your steps. The arrow and text indicate the next direction.
 The guide uses recorded room crossings and estimates turns from room bounds and artwork. Exact door locations remain unknown.
 
 ## Regional demo
@@ -256,7 +256,7 @@ HKMAP/2  program_id  build_id  area  room  world_x  world_y  l1  l3
 The relay uses the room ID in both name fields until it reads the game's area ID.
 Unity's Y increases upward, so the renderer inverts it for the screen.
 The relay reports controller changes immediately and includes both button states with each update.
-The live room feed clears the pin after it disconnects or goes silent for 1.5 seconds.
+The `HKMAP/2` room feed clears the pin after it disconnects or goes silent for 1.5 seconds.
 
 The optional [demo feed](tools/demo-feed.py) uses `HKMAP/1`.
 Its coordinates are fractions of an optional imported image, from the upper-left corner.
@@ -267,7 +267,7 @@ Its positions and room bounds use fractions of the full image from the upper-lef
 A dash pair means the player or Shade projection is unavailable.
 Passages are directed records between rooms that the source confirms are visible and usable.
 After the layout records, the receiver reads exactly the declared number of PNG bytes before parsing the next position record.
-The regional view hides when the feed goes stale and restores its pin only when the same save session resumes.
+A pinned regional map stays on the lower screen through room loads. If the feed disconnects or goes quiet for 1.5 seconds, the map dims and shows **Map paused**. It resumes automatically with the same save session. **Unpin** still works while paused.
 
 ```text
 HKMAP/3      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y

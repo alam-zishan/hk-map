@@ -18,7 +18,7 @@ java -cp build/classes:build/tests dev.hkmap.companion.MapTest
 
 "$tools/aapt2" compile --dir res -o build/resources.zip
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml \
-    --min-sdk-version 33 --target-sdk-version 35 --version-code 13 --version-name 0.4.0 \
+    --min-sdk-version 33 --target-sdk-version 35 --version-code 15 --version-name 0.4.2 \
     --rename-manifest-package "${HK_MAP_PACKAGE:-dev.hkmap.companion}" \
     -o build/resources.apk build/resources.zip
 jar --create --file build/classes.jar -C build/classes .

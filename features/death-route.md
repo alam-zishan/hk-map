@@ -7,7 +7,8 @@ Keep the current life's trail and the previous life's trail.
 
 ## Companion status
 
-Atlas 0.4.0 projects the active Shade from the game into the current owned map. The Thor displayed the correct marker and a four-room guide to an existing Shade in Crystal Peak. The relay infers life changes from health. A fresh death, Jiji and recovery still need live verification.
+Atlas 0.4.2 projects the active Shade from the game into the current owned map. The Thor displayed the correct marker and a four-room guide to an existing Shade in Crystal Peak. The relay infers life changes from health. The **Previous life** button appeared after a respawn on the Thor. The full trail, Jiji and recovery still need live verification.
+The guide tolerates 12 capture pixels of movement past the active room during a crossing. A pinned map can hold the previous position for up to 750 ms when the marker drops out. A change of life or Shade cancels the hold immediately. The Shade still has to be inside its mapped room.
 See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
 ## What the game can tell us
