@@ -23,14 +23,21 @@ import java.util.Objects;
 
 final class JournalView extends LinearLayout {
     private static final int LIGHT = 0xffedf1fa, GOLD = 0xffecd4a1, FAINT = 0xffa7aec5, BLUE = 0xffa0dedf;
-    private static final List<String> PAGES = List.of("Knight", "Abilities", "Inventory", "Charms", "Bosses", "NPCs", "Areas");
+    private static final List<String> PAGES = List.of("Knight", "Progress", "Abilities", "Inventory", "Charms", "Bosses", "NPCs", "Areas");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
             .withZone(ZoneId.systemDefault());
     private final float unit;
     private final LinearLayout tabs, content, bossTools;
     private boolean infoMode;
     private final TextView stamp;
-    private final ScrollView scroll;
+    private static final String COLLAPSED_KEY = "journal.collapsed";
+    private final ScrollView scroll, rail;
+    private final View rule;
+    private final LinearLayout toggle;
+    private final TextView heading;
+    private final KnightPanel knight;
+    private KnightJournal.Vitals readings;
+    private boolean collapsed, paused;
     private final Runnable leave;
     private String page = "Knight";
     private String session, area;
@@ -49,7 +56,18 @@ final class JournalView extends LinearLayout {
         setPadding(dp(15), dp(8), dp(15), dp(16));
         setClickable(true);
         LinearLayout header = horizontal();
-        header.addView(text("Field Journal", 21, LIGHT), wrap());
+        toggle = horizontal();
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setBackground(surface(true));
+        toggle.setOnClickListener(v -> {
+            collapse(!collapsed);
+            context.getSharedPreferences(SetupActivity.PREFERENCES, Context.MODE_PRIVATE)
+                    .edit().putBoolean(COLLAPSED_KEY, collapsed).apply();
+        });
+        header.addView(toggle, new LayoutParams(dp(40),dp(40)));
+        heading = text("Field Journal", 21, LIGHT);
+        heading.setPadding(dp(9), 0, 0, 0);
+        header.addView(heading, wrap());
         stamp = text("", 13, FAINT);
         stamp.setGravity(Gravity.CENTER);
         header.addView(stamp, flexible());
@@ -64,11 +82,11 @@ final class JournalView extends LinearLayout {
         book.setPadding(0, dp(22), 0, dp(23));
         addView(book, new LayoutParams(-1, 0, 1));
         tabs = column();
-        ScrollView rail = new ScrollView(context);
+        rail = new ScrollView(context);
         rail.addView(tabs);
         rail.setVerticalScrollBarEnabled(false);
         book.addView(rail, new LayoutParams(dp(119), -1));
-        View rule = new View(context);
+        rule = new View(context);
         rule.setBackgroundColor(0x446b7792);
         LayoutParams border = new LayoutParams(1,-1);
         border.setMargins(dp(10), 0, dp(12), dp(15));
@@ -85,14 +103,29 @@ final class JournalView extends LinearLayout {
         LinearLayout sheet = column();
         bossTools = horizontal();
         bossTools.setPadding(0, 0, dp(5), dp(4));
+        knight = new KnightPanel(context);
+        sheet.addView(knight, new LayoutParams(-1, 0, 1));
         sheet.addView(bossTools);
         sheet.addView(scroll, new LayoutParams(-1, 0, 1));
         book.addView(sheet, new LayoutParams(0, -1, 1));
+        collapse(context.getSharedPreferences(SetupActivity.PREFERENCES, Context.MODE_PRIVATE)
+                .getBoolean(COLLAPSED_KEY, false));
         select(page);
         setVisibility(GONE);
     }
 
-    void open(MapSession.Frame frame) {
+    private void collapse(boolean hide) {
+        collapsed = hide;
+        rail.setVisibility(hide ? GONE : VISIBLE);
+        rule.setVisibility(hide ? GONE : VISIBLE);
+        heading.setText(hide ? page : "Field Journal");
+        toggle.removeAllViews();
+        toggle.addView(new JournalGlyph(getContext(), hide ? "Expand" : "Collapse", GOLD),
+                new LayoutParams(dp(27), dp(27)));
+        toggle.setContentDescription(hide ? "Show journal menu" : "Hide journal menu");
+    }
+
+    void open(MapSession.Frame frame, boolean paused) {
         if (frame == null || frame.nativeState() == null) return;
         String nextSession = frame.nativeState().key().session();
         int nextSlot = JournalSnapshot.liveSlot(nextSession);
@@ -100,27 +133,36 @@ final class JournalView extends LinearLayout {
         session = nextSession;
         slot = nextSlot;
         area = frame.area();
+        readings = frame.vitals();
+        this.paused = paused;
         saved = null;
         error = null;
         nextRead = 0;
         setVisibility(VISIBLE);
         render();
-        refresh(frame);
+        refresh(frame, paused);
     }
 
     void close() {
         session = null;
+        readings = null;
+        knight.clear();
         infoMode = false;
         saved = null;
         content.removeAllViews();
         setVisibility(GONE);
     }
 
-    void refresh(MapSession.Frame frame) {
+    void refresh(MapSession.Frame frame, boolean paused) {
         if (getVisibility() != VISIBLE) return;
         if (frame == null || frame.nativeState() == null || !session.equals(frame.nativeState().key().session())) {
             leave.run();
             return;
+        }
+        if (!Objects.equals(readings, frame.vitals()) || this.paused != paused) {
+            readings = frame.vitals();
+            this.paused = paused;
+            if (page.equals("Knight")) updateKnight();
         }
         if (!area.equals(frame.area())) {
             area = frame.area();
@@ -156,6 +198,7 @@ final class JournalView extends LinearLayout {
     private void select(String name) {
         if (!page.equals(name)) infoMode = false;
         page = name;
+        if (collapsed) heading.setText(page);
         tabs.removeAllViews();
         for (String label : PAGES) {
             boolean selected = label.equals(page);
@@ -173,11 +216,18 @@ final class JournalView extends LinearLayout {
             tab.setBackground(surface(selected));
             tab.setSelected(selected);
             tab.setOnClickListener(v -> select(label));
-            LayoutParams params = new LayoutParams(-1, dp(45));
-            params.bottomMargin = dp(4);
+            LayoutParams params = new LayoutParams(-1, dp(41));
+            params.bottomMargin = dp(2);
             tabs.addView(tab, params);
         }
         render();
+    }
+
+    private void updateKnight() {
+        knight.update(KnightJournal.status(saved == null ? Map.of() : saved.data(), readings), paused);
+        if (saved == null && readings != null) {
+            stamp.setText("Slot " + slot + (error == null ? "   ·   Reading save…" : "   ·   Save unavailable"));
+        }
     }
 
     private void render() {
@@ -185,12 +235,21 @@ final class JournalView extends LinearLayout {
         content.removeAllViews();
         bossTools.removeAllViews();
         bossTools.setVisibility(GONE);
+        boolean showKnight = page.equals("Knight") && (saved != null || readings != null);
+        knight.setVisibility(showKnight ? VISIBLE : GONE);
+        scroll.setVisibility(showKnight ? GONE : VISIBLE);
+        if (saved != null) {
+            stamp.setText("Slot " + saved.slot() + "   ·   Saved " + DATE.format(Instant.ofEpochSecond(saved.savedAt())));
+        }
+        if (showKnight) {
+            updateKnight();
+            return;
+        }
         if (saved == null) {
             stamp.setText(slot > 0 ? "Slot " + slot : "");
             content.addView(text(error == null ? "Reading your last save…" : error, 16, LIGHT));
             return;
         }
-        stamp.setText("Slot " + saved.slot() + "   ·   Saved " + DATE.format(Instant.ofEpochSecond(saved.savedAt())));
         Map<String, String> data = saved.data();
         List<JournalEntry> entries = switch (page) {
             case "Abilities" -> KnightJournal.abilities(data);
@@ -199,9 +258,9 @@ final class JournalView extends LinearLayout {
             case "NPCs" -> NpcJournal.npcs(data);
             case "Areas" -> AreaJournal.areas(data, area);
             case "Inventory" -> KnightJournal.inventory(data);
-            default -> KnightJournal.profile(data);
+            default -> KnightJournal.progress(data);
         };
-        if (page.equals("Knight")) overview(entries);
+        if (page.equals("Progress")) overview(entries);
         if (page.equals("Bosses")) {
             long known = entries.stream().filter(row -> row.state() != JournalEntry.State.UNKNOWN).count();
             bossTools.setVisibility(VISIBLE);

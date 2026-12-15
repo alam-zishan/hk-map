@@ -135,7 +135,9 @@ Restart the relay after a Thor reboot.
 
 ### Start the Field Journal
 
-The optional reader works alongside the existing relay. It can start while the game is running. Use the same package name as the installed map. For the side-by-side Atlas build, run the following command from the task checkout after installation and again after each reboot.
+For live Knight readings, install the 0.6.0 APK, relay and four IPS files together. Stop the previous relay before replacing it and close the game before updating the add-on. The game loads the patch at launch. Once an owned area is pinned, open **Journal** and select **Knight**. Check for **Live** and compare masks and Soul with the upper display. **Last save** means no live counters reached the app. Check the patch and relay versions. **Paused** means the pinned feed has stalled.
+
+The optional reader supplies the Nail, Progress and other saved details. It can start while the game is running. Use the same package name as the installed map. For the side-by-side Atlas build, run the following command from the task checkout after installation and again after each reboot.
 
 ```sh
 SERIAL="$SERIAL" HK_MAP_PACKAGE=dev.hkmap.atlas sh tools/start-journal.sh
@@ -143,12 +145,12 @@ SERIAL="$SERIAL" HK_MAP_PACKAGE=dev.hkmap.atlas sh tools/start-journal.sh
 
 For the default build set `HK_MAP_PACKAGE=dev.hkmap.companion`. If several Eden user directories contain this game, set `EDEN_USER` to the exact user directory name. The reader checks the save’s profile against the live slot and requires version `1.3.2.9`. It only reads `user1.dat` through `user4.dat` inside that directory. The reader refuses to replace an existing process. To change users or update the helper, check `adb -s "$SERIAL" shell pidof hk-map-journal`, stop that helper by its PID, then run the command again.
 
-Pin the map and open **Journal**. Check that the slot and save time match the player. Tap a charm to inspect it, then check that **Bosses** keeps its confirmed count when you toggle **Info mode**. Tap **Map** to return. A fresh save should appear within about five seconds while the journal is open. The map works independently if the reader stops.
+Check that the slot and save time match the player. Verify Nail tier and base damage against the save. Use the top-left button to hide and restore the sidebar. In **Progress**, check Journey, grubs, Dreamer seals and Hunter’s Journal. Tap a charm to inspect it, then check that **Bosses** keeps its confirmed count when you toggle **Info mode**. Tap **Map** to return. A fresh save should appear within about five seconds while the journal is open. The map works independently if the reader stops.
 
 ### Check the atlas
 
 Use [the capture checklist](FEATURES.md#how-to-verify-capture) with the log path used at launch.
-The default command above writes `hk-map-relay.log`. The side-by-side Thor test used `hk-map-atlas.log`.
+The default command above writes `hk-map-relay.log`. The 0.6.0 Thor check used `hk-map-knight.log`. Earlier Atlas checks used `hk-map-atlas.log`.
 Tap **World**, check the labels at overview and when zoomed, then tap **Return**.
 Verify the gold guide by tapping a known connected room. If a Shade is active in the area, tap **Route to Shade**.
 

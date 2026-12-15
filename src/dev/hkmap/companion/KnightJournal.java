@@ -11,7 +11,7 @@ import java.util.function.Function;
 import dev.hkmap.companion.JournalEntry.State;
 import static dev.hkmap.companion.JournalEntry.State.*;
 
-/** Field notes from one saved playerData snapshot. No live state or cross-save counters. */
+/** Saved field notes plus the current frame’s optional health and Soul readings. */
 final class KnightJournal {
     private final Function<String, String> read;
     private final List<JournalEntry> rows = new ArrayList<>();
@@ -21,8 +21,8 @@ final class KnightJournal {
         this.read = read;
     }
 
-    static List<JournalEntry> profile(Map<String, String> data) {
-        return new KnightJournal(data::get).profile();
+    static List<JournalEntry> progress(Map<String, String> data) {
+        return new KnightJournal(data::get).progress();
     }
 
     static List<JournalEntry> abilities(Map<String, String> data) {
@@ -76,7 +76,7 @@ final class KnightJournal {
         stat(name, current >= 0 && max >= 0 ? current + " / " + max : null, detail);
     }
 
-    private List<JournalEntry> profile() {
+    private List<JournalEntry> progress() {
         group = "Journey";
         int completion = number("completionPercentage");
         stat("Completion", completion >= 0 ? completion + "%" : null, "Progress recorded by the game.");
@@ -110,20 +110,48 @@ final class KnightJournal {
         dreamer("Monomon", monomon, "The Teacher rests in Fog Canyon.");
         dreamer("Herrah", herrah, "The Beast rests in Deepnest.");
 
-        group = "Knight";
-        count("Base masks", "maxHealthBase", "Permanent masks before charm effects.");
-        meter("Health", "health", "maxHealth", "White masks at the last save.");
-        count("Lifeblood", "healthBlue", "Blue masks at the last save.");
-        meter("Soul", "MPCharge", "maxMP", "Main Soul vessel at the last save.");
-        meter("Soul reserve", "MPReserve", "MPReserveMax", "Extra Soul stored in smaller vessels.");
-        String[] nails = {"Old Nail", "Sharpened Nail", "Channelled Nail", "Coiled Nail", "Pure Nail"};
-        int tier = number("nailSmithUpgrades");
-        stat("Nail", tier >= 0 && tier < nails.length ? nails[tier] : null, "Current Nailsmith upgrade.");
-        count("Nail damage", "nailDamage", "Base damage before charm effects.");
         group = "Hunter's Journal";
         meter("Creatures", "journalEntriesCompleted", "journalEntriesTotal", "Entries recorded by the game.");
         meter("Notes", "journalNotesCompleted", "journalEntriesTotal", "Entries with completed notes.");
         return rows;
+    }
+
+    record Vitals(int health, int maximum, int base, int blue, int soul, int capacity, int reserve, int storage) {
+        static Vitals parse(String[] fields) {
+            int[] values = new int[8];
+            for (int i = 0; i < values.length; i++) {
+                values[i] = Integer.parseInt(fields[i + 16]);
+                if (values[i] < 0 || values[i] > 999) throw new IllegalArgumentException("Invalid Knight status");
+            }
+            if (values[0] > 64 || values[1] > 64 || values[2] < 1 || values[2] > 32 || values[3] > 255
+                    || values[5] == 0) throw new IllegalArgumentException("Invalid Knight capacity");
+            return new Vitals(values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7]);
+        }
+    }
+
+    record Status(Vitals vitals, boolean live, int tier, int damage) {
+        String nail() {
+            return switch (tier) {
+                case 0 -> "Old Nail";
+                case 1 -> "Sharpened Nail";
+                case 2 -> "Channelled Nail";
+                case 3 -> "Coiled Nail";
+                case 4 -> "Pure Nail";
+                default -> "Nail unknown";
+            };
+        }
+    }
+
+    static Status status(Map<String,String> save, Vitals live) {
+        return new KnightJournal(save::get).status(live);
+    }
+
+    private Status status(Vitals live) {
+        Vitals vitals = live != null ? live : new Vitals(number("health"), number("maxHealth"),
+                number("maxHealthBase"), number("healthBlue"), number("MPCharge"), number("maxMP"),
+                number("MPReserve"), number("MPReserveMax"));
+        int tier = number("nailSmithUpgrades");
+        return new Status(vitals, live != null, tier <= 4 ? tier : -1, number("nailDamage"));
     }
 
     private String playTime() {
@@ -374,7 +402,8 @@ final class KnightJournal {
             keys.add(key);
             return null;
         };
-        new KnightJournal(collect).profile();
+        new KnightJournal(collect).progress();
+        new KnightJournal(collect).status(null);
         new KnightJournal(collect).abilities();
         new KnightJournal(collect).inventory();
         new KnightJournal(collect).charms();
