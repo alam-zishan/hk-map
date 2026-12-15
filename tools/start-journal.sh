@@ -3,7 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 : "${SERIAL:?Set SERIAL to the ADB serial of the Thor}"
-package=${HK_MAP_PACKAGE:-dev.hkmap.companion}
+package=${HK_MAP_PACKAGE:-dev.hkmap.atlas}
+eden=${EDEN_PACKAGE:-dev.eden.eden_emulator}
+case "$eden" in
+    *[!A-Za-z0-9_.]*|.*|*..*|*.) echo "Invalid Eden package name." >&2; exit 1 ;;
+esac
 case "$package" in
     dev.hkmap.companion|dev.hkmap.atlas) ;;
     *) echo "Choose dev.hkmap.companion or dev.hkmap.atlas." >&2; exit 1 ;;
@@ -13,7 +17,7 @@ uid=$(device shell pm list packages -U "$package" | tr -d '\r' | awk -v p="packa
 case "$uid" in
     ''|*[!0-9]*) echo "Install $package first." >&2; exit 1 ;;
 esac
-root=/sdcard/Android/data/dev.eden.eden_emulator/files/nand/user/save
+root=/sdcard/Android/data/$eden/files/nand/user/save
 directory=$(device shell "ls -d $root/*/*/0100633007D48000 2>/dev/null" | tr -d '\r' | awk -v user="${EDEN_USER:-}" -F / 'user=="" || $(NF-1)==user')
 if [ "$(printf '%s\n' "$directory" | wc -l)" -ne 1 ] || ! printf '%s\n' "$directory" | grep -Eq "^$root/[0-9A-Fa-f]+/[0-9A-Fa-f]+/0100633007D48000$"; then
     echo "Expected one Hollow Knight directory. Set EDEN_USER to the selected Eden user directory if needed." >&2

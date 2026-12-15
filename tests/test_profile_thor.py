@@ -40,6 +40,19 @@ class ProfileThorTest(unittest.TestCase):
         self.assertEqual(result['device']['gpu_busy_pct'], 50)
         self.assertEqual(result['combined']['pss_mib'], 1)
 
+    def test_alternate_eden_and_no_gpu(self):
+        pids = profiler['processes']('PID PPID NAME\n42 1 dev.eden.test', 'dev.hkmap.atlas', 'dev.eden.test')
+        self.assertEqual(pids, {'eden': 42})
+        self.assertNotIn('kgsl', profiler['sample_script'](pids, {}, 2, False))
+        raw = ''.join(f'SAMPLE\n{t} 0\n42 (eden) S ' + '0 ' * 10 +
+                      f'{t} 0\nunavailable\n' for t in (1, 2, 3))
+        samples, frames = profiler['decode'](raw, pids, {})
+        report = profiler['summarize'](samples, frames, 100,
+                                       {'eden': dict(graphics=0, pss=1024, rss=2048)})
+        self.assertIsNone(report['device']['gpu_busy_pct'])
+        self.assertIsNone(report['device']['gpu_mean_mhz'])
+        self.assertEqual(report['eden']['cpu_pct'], 1)
+
     def test_sleep(self):
         with self.assertRaisesRegex(ValueError, 'GPU counter'):
             profiler['summarize']([(10, {}, 0, 0, 0), (11, {}, 0, 0, 0)], {}, 100, {})

@@ -40,7 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 
-public final class MapService extends Service {
+public final class MapService extends Service implements DisplayManager.DisplayListener {
     static final String DISPLAY_ID = "display_id";
     private static final String CHANNEL_ID = "hk-map";
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -49,6 +49,7 @@ public final class MapService extends Service {
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsChanged =
             (prefs, key) -> requestRefresh();
     private Context displayContext;
+    private int activeDisplay = Display.INVALID_DISPLAY;
     private WindowManager windows;
     private FrameLayout window;
     private LinearLayout panel;
@@ -78,36 +79,59 @@ public final class MapService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(1, notification());
-        if (server != null) {
-            session.requestOpen();
-            requestRefresh();
-            return START_REDELIVER_INTENT;
-        }
         preferences = getSharedPreferences(SetupActivity.PREFERENCES, MODE_PRIVATE);
         DisplayManager displays = getSystemService(DisplayManager.class);
         int displayId = intent == null ? Display.DEFAULT_DISPLAY
                 : intent.getIntExtra(DISPLAY_ID, Display.DEFAULT_DISPLAY);
         Display display = displays.getDisplay(displayId);
-        if (display == null || displayId == Display.DEFAULT_DISPLAY
+        if (display == null || !display.isValid() || displayId == Display.DEFAULT_DISPLAY
                 || !preferences.getBoolean(MapSession.ENABLED_KEY, false)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        displayContext = createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
-        windows = displayContext.getSystemService(WindowManager.class);
-        buildPanel();
-        session = new MapSession();
-        session.requestOpen();
-        try {
-            server = new TelemetryServer(session, TelemetryServer.PORT, this::requestRefresh);
-        } catch (IOException error) {
-            Toast.makeText(this, "The map feed port is already in use.", Toast.LENGTH_SHORT).show();
-            stopSelf();
-            return START_NOT_STICKY;
+        if (displayId != activeDisplay) {
+            // A different display can have a different density. Rebuild the views
+            // and keep the current telemetry connection, artwork and trail.
+            if (map != null) {
+                map.clear();
+                setWindowVisible(false);
+                titleArea = journalSession = null;
+                titleBeforePause = null;
+            }
+            try {
+                displayContext = createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+            } catch (IllegalArgumentException | SecurityException | WindowManager.InvalidDisplayException unavailable) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            activeDisplay = displayId;
+            windows = displayContext.getSystemService(WindowManager.class);
+            buildPanel();
         }
-        preferences.registerOnSharedPreferenceChangeListener(settingsChanged);
+        if (session == null) session = new MapSession();
+        session.requestOpen();
+        if (server == null) {
+            try {
+                server = new TelemetryServer(session, TelemetryServer.PORT, this::requestRefresh);
+            } catch (IOException error) {
+                Toast.makeText(this, "The map feed port is already in use.", Toast.LENGTH_SHORT).show();
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            displays.registerDisplayListener(this, handler);
+            preferences.registerOnSharedPreferenceChangeListener(settingsChanged);
+        }
         requestRefresh();
         return START_REDELIVER_INTENT;
+    }
+
+    @Override public void onDisplayAdded(int id) {}
+    @Override public void onDisplayChanged(int id) {}
+
+    @Override public void onDisplayRemoved(int id) {
+        // Reopen from setup after reconnecting. Never move the overlay to an
+        // unrelated screen, including the one running the game.
+        if (id == activeDisplay) stopSelf();
     }
 
     private Notification notification() {
@@ -119,7 +143,7 @@ public final class MapService extends Service {
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_menu_mapmode)
                 .setContentTitle("HK Map")
-                .setContentText("Listening for Hollow Knight on the bottom screen")
+                .setContentText("Listening for Hollow Knight on the second display")
                 .setContentIntent(settings)
                 .setOngoing(true)
                 .build();
@@ -225,6 +249,7 @@ public final class MapService extends Service {
         handler.removeCallbacks(deadline);
         if (preferences != null) preferences.unregisterOnSharedPreferenceChangeListener(settingsChanged);
         if (server != null) {
+            getSystemService(DisplayManager.class).unregisterDisplayListener(this);
             try {
                 server.close();
             } catch (IOException ignored) {
@@ -280,11 +305,12 @@ public final class MapService extends Service {
                 button.setEnabled(!paused);
             }
         }
-        if (view != null && !paused) {
+        if (view != null && (!paused || map.frame == null)) {
             MapSession.Frame frame = view.frame();
             if (!frame.area().equals(titleArea)) {
                 titleArea = frame.area();
-                title.setText(MapSession.areaLabel(titleArea));
+                if (paused) titleBeforePause = MapSession.areaLabel(titleArea);
+                else title.setText(MapSession.areaLabel(titleArea));
             }
             map.show(frame, view.pinned());
             if (pauseChanged) {
@@ -317,7 +343,12 @@ public final class MapService extends Service {
         if (!show) {
             map.endGesture();
             closeJournal();
-            windows.removeViewImmediate(window);
+            try {
+                windows.removeViewImmediate(window);
+            } catch (IllegalArgumentException removed) {
+                // Android may already have detached the window on display removal.
+                if (window.isAttachedToWindow()) throw removed;
+            }
             visible = false;
             return;
         }
@@ -330,7 +361,7 @@ public final class MapService extends Service {
         try {
             windows.addView(window, layout);
             visible = true;
-        } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException unavailable) {
+        } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException | SecurityException unavailable) {
             stopSelf();
         }
     }

@@ -1,183 +1,137 @@
-# Set up HK Map over ADB
+# Set up HK Map Atlas over ADB
 
-Use this guide to install the native area map shown in the [README](README.md).
-The setup puts the companion app, a relay, and four Hollow Knight add-on files on the Thor.
-Eden continues to run the game on the upper screen.
-Read the [architecture guide](docs/architecture.md) for the data flow and tool versions.
+Use the [player quick start](docs/quick-start.md) for a normal install. These instructions cover verification, multiple devices, upgrades, development and removal. Use a private directory outside the repository for backups. Keep saves, screen captures, signing keys, logs and route records out of Git.
+
+## Requirements
+
+| Component | What to check |
+| --- | --- |
+| Android | Android 13 or later, ARM64, two independent displays, touch input for the map, USB debugging and permission for overlays. A gamepad is optional. |
+| Eden | An Android build with ExeFS add-ons, readable application files and the expected log format. Tested on Eden `1f6734c` on an AYN Thor running Android 13. |
+| Hollow Knight | Your own Switch game `1.3.2.9` with title ID `0100633007D48000`. Own a map to see it. Equip Wayward Compass for position and routing. |
+| Installer | Python 3.10+ and [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) on the host computer. No root, compiler, pip dependencies or separate data downloads. |
+| Release | [HK-Map-Atlas.zip](https://github.com/alam-zishan/hk-map/releases/latest/download/HK-Map-Atlas.zip) and its [checksum](https://github.com/alam-zishan/hk-map/releases/latest/download/HK-Map-Atlas.zip.sha256). Use the packaged kit for installation. GitHub’s source archives contain source code only. |
+
+The installer supports Windows, macOS and Linux paths. Physical testing used macOS and a Thor. Other hosts and compatible handhelds still need hardware testing. Desktop Eden, mirrored displays and other game builds are outside this release.
 
 ## 1. Check the device and game
 
-Use the owner's AYN Thor with its lower display on, USB debugging enabled, and the ADB prompt accepted.
-Use one host shell for the commands below.
-Set `SERIAL` to the value for this Thor in the device list.
-Use that value for every device command, including when several devices are connected.
+1. Turn on both displays. Enable USB debugging, connect a data cable and accept the Android authorization prompt for this computer. Check `adb devices -l` if the device is missing.
+2. In Eden, long-press Hollow Knight. Check the title and version under **Info**. Set its per-game **Graphics → Advanced → GPU Mode** to **Accurate**. Balanced can misalign captured labels. Eden records Accurate as `Renderer.gpu_accuracy: High`.
+3. Run the game once. Save safely and exit emulation to Eden’s library. Leave Hollow Knight as the most recent game. Changing patches while the game is active requires a clean exit. Preserve unsaved progress.
+4. Compare the ZIP hash with the checksum file. Use `shasum -a 256 HK-Map-Atlas.zip` on macOS, `sha256sum HK-Map-Atlas.zip` on Linux or `Get-FileHash .\HK-Map-Atlas.zip -Algorithm SHA256` in PowerShell.
+5. Extract the whole ZIP. Put `platform-tools` beside `setup.py` or add ADB to PATH. Open a terminal in `HK-Map-Atlas`. For Windows replace `python3` with `py -3` throughout.
 
 ```sh
-adb devices -l
-SERIAL=YOUR_SERIAL
-EDEN_PACKAGE=dev.eden.eden_emulator
-EDEN_FILES="/sdcard/Android/data/$EDEN_PACKAGE/files"
-PROGRAM_ID=0100633007D48000
-ADDON="$EDEN_FILES/load/$PROGRAM_ID/HK Map Live"
-adb -s "$SERIAL" shell getprop ro.product.model
-adb -s "$SERIAL" shell getprop ro.build.version.release
-adb -s "$SERIAL" shell dumpsys package "$EDEN_PACKAGE" | grep -E 'versionName=|versionCode='
+python3 setup.py check
 ```
 
-Verify the AYN Thor model and Android 13 or later.
-The tested Eden build is `1f6734c` under package `dev.eden.eden_emulator`.
-Verify the Eden build in its UI or startup log if the package output does not show its revision.
-Long-press Hollow Knight in the Eden library and open **Info** to check the title and Program ID.
-The supported game release is Hollow Knight for Switch `1.3.2.9` with Program ID `0100633007D48000`.
+This optional check verifies the local runtime files, device, display, latest game launch, installed add-on layout and available save folders. It does not install anything. A missing save is allowed. If Eden’s latest log is stale, repeat step 3. The [installer](tools/setup.py#L135) requires all four IDs below because offsets depend on the exact executables. Keep these checks in place even when the version label looks right.
 
-In Hollow Knight's per-game settings, open **Graphics** and scroll to **Advanced**.
-Set **GPU Mode** to **Accurate**.
-Launch Hollow Knight again to apply the setting.
-On the tested Eden build, **Balanced** can shift captured pixels across image edges, which separates labels from their rooms.
-Keep this setting local to Hollow Knight.
+| Module | Build ID and IPS filename stem |
+| --- | --- |
+| main | `155C8506C654FB4DB14CC3AA668D029E` |
+| rtld | `0923E361F72CAD629BD0149FC54D62255DF7A871` |
+| subsdk0 | `80D47EC27D36E0FE5B5643C07D7065131F1215DF` |
+| sdk | `8BB65519BC6399AB432E0BA7CDB16E2B0C16A6D8` |
 
-Check the most recent GPU accuracy entry after launching Hollow Knight.
-Eden logs **Accurate** as `High`.
+## 2. Install and play
 
 ```sh
-adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
-  grep -F 'Renderer.gpu_accuracy:' | tail -n 1 | grep -F 'Renderer.gpu_accuracy: High'
+python3 setup.py
 ```
 
-Use the log from a normal launch of this copy of Hollow Knight to check which executables Eden loaded.
-If you need a fresh log, launch the game and exit through Eden before installing the add-on.
+Setup chooses one connected device, one active secondary display, one Eden package and one save directory when possible. It checks the signed APK and transferred files, installs the four patches, starts the Android shell helpers, requests overlay access and opens Atlas. A compatible existing install is reused. If setup stops partway, correct the reported problem and rerun it with the same options.
 
-```sh
-adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
-  grep -Ei '0100633007D48000|155C8506C654FB4DB14CC3AA668D029E|8BB65519BC6399AB432E0BA7CDB16E2B0C16A6D8|80D47EC27D36E0FE5B5643C07D7065131F1215DF|0923E361F72CAD629BD0149FC54D62255DF7A871'
-```
+1. Enable **Enable bottom-screen map** and tap **Open on bottom screen** in Atlas. Grant **Display over other apps** manually if prompted. Leave the demo image empty.
+2. In Eden’s Hollow Knight add-ons, enable **HK Map Live**. Start the game and load the intended slot. Resume Eden if it shows the play button. The map pins when the first owned area is available.
+3. Check the area, marker and journal. After the helpers start, the cable can be disconnected. Some Android systems stop shell processes when debugging is disabled.
 
-The four executable IDs identify the main game, SDK, render, and runtime loader modules.
-Verify the IDs from this launch before copying the patches.
-Stop the install if the title, build IDs, or tested Eden build cannot be confirmed.
-Report which check failed.
+### Device selection
 
-## 2. Build the install files
+Use `python3 setup.py --help`. Repeat applicable flags on later runs. The following are placeholders. Use the values reported by the device.
 
-Work from the repository root in a task worktree per [AGENTS.md](AGENTS.md).
-Use the [workstation requirements](docs/architecture.md#requirements) to set up the Android SDK, JDK, LLVM, Python, and Go.
-Set `ANDROID_SDK_ROOT` and put the JDK and LLVM tools on `PATH`.
+| Option | Use |
+| --- | --- |
+| `--adb PATH` | Choose an ADB executable. Quote paths containing spaces. |
+| `--serial SERIAL` | Select one result from `adb devices -l`. The installer also accepts `ANDROID_SERIAL`. |
+| `--display ID` | Select an enabled non-primary screen from `adb shell cmd display get-displays`. Automatic selection ignores virtual displays. To change screens, turn off the Atlas map first. If a display disconnects, reconnect it and open Atlas again. |
+| `--eden-package PACKAGE` | Choose the installed Eden package reported by `adb shell pm list packages`. Setup derives all Eden paths from it. |
+| `--controller auto` | Prefer the built-in Odin Controller or detect one compatible gamepad by its Linux buttons. Use `--controller eventN` with the actual event number from `adb shell getevent -lp`, or `--controller off` for touch only. |
+| `--eden-user HEX` | Select the user directory printed by setup when multiple users have saves. This selects the user, not a slot. |
+| `--no-journal` | Skip save access. The map and live Knight readings work without the reader. |
 
-```sh
-sh build.sh &&
-  python3 tools/live/build-patch.py --capture-compass &&
-  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/hk-map-relay tools/live/relay.go
-```
-
-Check for `build/hk-map-debug.apk`, `build/hk-map-relay`, and the four `.ips` files in `build/capture-compass/HK Map Live/exefs/`.
-Keep the local signing key so future APK builds can update this app in place.
-If the Thor has a copy signed with another key, report the APK install error and keep its existing app and settings.
-
-### Separate install for an existing signing key
-
-When the installed HK Map uses a different signing key, keep it and build Atlas side by side with `HK_MAP_PACKAGE=dev.hkmap.atlas sh build.sh`.
-Use this same package override for future updates to that install.
-Open it with `adb -s "$SERIAL" shell am start -n dev.hkmap.atlas/dev.hkmap.companion.SetupActivity`.
-Run one map service at a time because both use port 42681.
-
-## 3. Back up and install
-
-Close Hollow Knight through Eden.
-On an upgrade, copy any existing HK Map add-on and relay from the device to a local backup outside the repository before you overwrite them.
-Use `adb -s "$SERIAL" pull "$ADDON" "$BACKUP/"` for the add-on and the same `adb pull` form for `/data/local/tmp/hk-map-relay`, with `BACKUP` set to your local backup folder.
-Check for earlier HK Map variants in the game's Eden add-ons and disable them.
-If `adb -s "$SERIAL" shell pidof hk-map-relay` reports a PID, stop that process with `adb -s "$SERIAL" shell kill PID` using the PID you found.
-Keep the owner's game, saves, and other add-ons in place.
-
-```sh
-adb -s "$SERIAL" install -r build/hk-map-debug.apk &&
-  adb -s "$SERIAL" push build/hk-map-relay /data/local/tmp/hk-map-relay &&
-  adb -s "$SERIAL" shell chmod 755 /data/local/tmp/hk-map-relay &&
-  adb -s "$SERIAL" shell "mkdir -p '$ADDON/exefs'" &&
-  adb -s "$SERIAL" push 'build/capture-compass/HK Map Live/exefs/'*.ips "$ADDON/exefs/" &&
-  adb -s "$SERIAL" shell ls -l "'$ADDON/exefs'"
-```
-
-Verify there are four matching IPS files and enable **HK Map Live** in Eden's add-ons for Hollow Knight.
-If this folder has extra files from an earlier install, compare them to the backup before making further changes.
-
-## 4. Start HK Map and play
-
-```sh
-adb -s "$SERIAL" shell am start -n dev.hkmap.companion/.SetupActivity
-```
-
-Open **HK Map Atlas**. Turn on **Enable bottom-screen map** and select **Open on bottom screen**.
-If Android asks for **Display over other apps**, allow it for HK Map and select **Open on bottom screen** again.
-Use the device or an authorized scrcpy session for these screens.
-If only the owner can accept a prompt, tell them which prompt is shown and resume when it is accepted.
-
-Start the relay before launching the game so it can read new map records from Eden.
-
-```sh
-if ! adb -s "$SERIAL" shell pidof hk-map-relay; then
-  adb -s "$SERIAL" shell "HK_MAP_EDEN_IMAGE_LOG='$EDEN_FILES/log/eden_log.txt' nohup /data/local/tmp/hk-map-relay </dev/null >/data/local/tmp/hk-map-relay.log 2>&1 &"
-fi
-adb -s "$SERIAL" shell pidof hk-map-relay
-adb -s "$SERIAL" shell cat /data/local/tmp/hk-map-relay.log
-```
-
-Launch Hollow Knight in Eden and load the owner's chosen save.
-For this test, use Ancient Basin or Royal Waterways with the area map owned and Wayward Compass equipped.
-The first owned area pins automatically after **Open on bottom screen**. Resume Eden if it shows a play button.
-If the Thor task panel covers the map, dismiss it. If the map is already pinned, L3 will unpin it.
-To pin again, hold L1 and click L3, then release L1.
-Verify that gameplay stays on the upper display and that the area map stays on the lower display.
-When Forgotten Crossroads is available, check that the Greenpath label is on the left and that both Resting Grounds labels stay with their arrows.
-Move on safe ground and check that the Knight marker follows the player.
-Click L3 again and check that the lower display returns to what was there before.
-Restart the relay after a Thor reboot.
+When running ADB diagnostics with multiple devices, add `-s SERIAL` immediately after `adb`.
 
 ### Start the Field Journal
 
-Atlas 0.7.1 uses the four IPS files from 0.7.0. Its relay reuses encoded packets and supports optional image recovery. The 0.7.0 relay is also compatible. For an APK-only upgrade, run `adb -s "$SERIAL" install -r build/hk-map-debug.apk` and open the lower map again. This resets routes and trails in the app. The running relay retains its maps. Stop the previous relay before replacing it and close the game before updating the add-on. The game loads the patch at launch. Once an owned area is pinned, open **Journal** and select **Knight**. Check for **Live** and compare masks, Geo and Soul with the upper display. **Last save** means no live counters reached the app. Check the patch and relay versions. **Paused** means the pinned feed has stalled.
-
-The optional reader supplies the Nail, Progress and other saved details. It can start while the game is running. Use the same package name as the installed map. For the side-by-side Atlas build, run the following command from the task checkout after installation and again after each reboot.
+The normal installer starts the optional reader when one save directory matches. After a new game creates its first save, or after a reboot, run the following from the extracted kit before starting Hollow Knight.
 
 ```sh
-SERIAL="$SERIAL" HK_MAP_PACKAGE=dev.hkmap.atlas sh tools/start-journal.sh
+python3 setup.py start
 ```
 
-For the default build set `HK_MAP_PACKAGE=dev.hkmap.companion`. If several Eden user directories contain this game, set `EDEN_USER` to the exact user directory name. The reader checks the save’s profile against the live slot and requires version `1.3.2.9`. It only reads `user1.dat` through `user4.dat` inside that directory. The reader refuses to replace an existing process. To change users or update the helper, check `adb -s "$SERIAL" shell pidof hk-map-journal`, stop that helper by its PID, then run the command again.
+This checks the installed components and resumes missing helpers. Use the default install action if the APK, patches or helper binaries changed. The active slot comes from game telemetry. The reader selects `user1.dat` through `user4.dat` under the selected user’s title directory and accepts only the installed Atlas UID. It returns selected values on request and never writes a save. Saved progress, equipment and encounters can lag behind play. Health, Lifeblood, Soul and Geo come from the live game.
 
-Check that the slot and save time match the player. Verify Nail tier and base damage against the save. Use the top-left button to hide and restore the sidebar. In **Progress**, check Journey, grubs, Dreamer seals and Hunter’s Journal. Tap a charm to inspect it, then check that **Bosses** and **NPCs** keep their confirmed counts when you toggle **Hints**. Tap **Map** to return. A fresh save should appear within about five seconds while the journal is open. The map works independently if the reader stops.
+## Check the atlas
 
-### Check the atlas
-
-For a relay restart while the same game and save are still running, 0.7.1 supports `HK_MAP_RESUME_IMAGES=1` alongside `HK_MAP_EDEN_IMAGE_LOG` in the relay launch command. Use this option only with a verified current Eden log from the same session containing the original area captures. The relay waits for a live direct sample from an owned area, reads that file once from the beginning, then continues following new records. Only matching profile, generation, revision and current root records can supply an image. It does not replay old positions or button presses. Confirm the area count and layout after reconnecting. Omit the option for a normal launch, a switched save or an old log. The default skips existing records.
-
-[Measure both screens](docs/performance.md) with the game running. The profiler uses read-only ADB commands.
-
-
-Use [the capture checklist](FEATURES.md#how-to-verify-capture) with the log path used at launch.
-The default command above writes `hk-map-relay.log`. The 0.7.0 Thor check used `hk-map-atlas7.log`. The 0.6.0 check used `hk-map-knight.log`. Earlier Atlas checks used `hk-map-atlas.log`.
-If the game still sends positions but Eden’s log has stopped growing at 100 MiB, the relay can miss images. After saving through the game menu with the owner's approval, exit emulation and fully close and reopen Eden. Verify a new `eden_log.txt`, restart the relay and reload the slot. Switching titles in the same Eden process did not clear the limit on the test Thor.
-
-Tap the map icon for World. Tap a name to view its area guide, then **Map** to return. Check terrain zoom and the return arrow.
-Verify the gold guide by tapping a known connected room. Check a blue estimate for an unrecorded path. If a Shade is active in the area, tap the Shade icon.
-
-To reuse local observations from a matching save, optionally run these commands before starting the relay.
+The commands below assume a single device and a POSIX shell. Read only the small diagnostic excerpts you need.
 
 ```sh
-go run tools/live/relay.go --learn < build/eden.log > build/walks.bin
-adb -s "$SERIAL" push build/walks.bin /data/local/tmp/walks.bin
+adb shell pidof dev.hkmap.atlas
+adb shell pidof hk-map-relay
+adb shell pidof hk-map-journal
+adb shell tail -n 30 /data/local/tmp/hk-map-relay.log
+adb shell tail -n 10 /data/local/tmp/hk-map-journal.log
 ```
 
-Add `HK_MAP_WALKS=/data/local/tmp/walks.bin` before `nohup` in the relay start command for that save.
-The binary stores directed room pairs for a specific save slot. Discard it when that slot is reused.
+- Look for `Connected to HK Map`, an area registration and `Received` lines. `Reading controller at` is optional. The journal PID may be absent when save reading was skipped.
+- Compare the displayed area with the game. Let the other owned areas finish. Use [capture verification](FEATURES.md#how-to-verify-capture) to compare the latest relay session with the exact active save. Check labels visually too. A count alone cannot establish that each image is correct.
+- Open World, select an area name, return, then tap terrain. Check the Knight’s meters against the game. Compare Progress with the last save. Open a destination and cancel it. A blue estimate should work even with no recorded crossings when a reference path exists.
+- With the player’s permission to move, walk across a doorway and back. The guide should stay visible through the transition, shorten on approach and extend on backtracking. Check L3 unpin and L1 + L3 pin on supported controllers. Record which tests used real input and which used replay.
 
-## 5. Report or roll back
+### Troubleshooting
 
-Report the game and Eden build, the three installed components, and which checks passed on each screen.
-If you cannot run a live check, state which check remains.
-For a blank map, check the relay log for `Reading Odin Controller`, `Connected to HK Map`, and `Received … map revision`.
-Use the [diagnostic table](docs/architecture.md#verify-and-diagnose) for the next check.
+| Symptom | Action |
+| --- | --- |
+| Missing log, wrong game or module mismatch | Confirm the selected package, version and latest launch. Check all four IDs. Never rename a patch to force a match. |
+| Android rejects an update | Compare signer and version. A debug build may have another signer. Back up required settings before removing only `dev.hkmap.atlas`. Reinstall the release and enable the map again. Leave Eden and other packages installed. |
+| Unexpected add-on files | Inspect and back up the whole **HK Map Live** folder. Move the conflicting copy outside the title’s load directory before retrying. Setup refuses to overwrite an unfamiliar layout. |
+| Waiting for image or stale labels | Verify Accurate mode, four active patches, relay log path, map ownership and game play state. Start the helpers before launching the game. Eden has stopped writing images at 100 MiB in testing. Save, exit and reopen Eden for a fresh log if it stops growing. |
+| Journal missing | Check the reader PID, selected Eden user and current slot. A reader belonging to another app UID requires a fresh helper session. Reboot after saving, then run setup again. |
+| No marker, line or gamepad | Check Wayward Compass and current-room visibility. Directions stay within a mapped area. An absent connection does not prove a destination is unreachable. Touch works without a gamepad. |
 
-To stop using HK Map, close the game, disable **HK Map Live** in Eden, turn off **Enable bottom-screen map**, and stop the relay and optional journal reader by their PIDs.
-Restore the previous add-on and relay from your backup if you need to roll back an upgrade.
-Verify that Hollow Knight starts normally with the owner's previous add-on state.
+For an advanced relay restart during the same verified game session, the relay supports `HK_MAP_RESUME_IMAGES=1` alongside `HK_MAP_EDEN_IMAGE_LOG`. Use it only with the current log containing the original captures. It waits for a matching live sample and checks profile, generation, revision and root. Ordinary startup skips old images. [Protocol details](docs/architecture.md#3-carry-positions-and-images-to-android)
+
+## Removal and rollback
+
+Save and exit Hollow Knight first. Disable **HK Map Live** in Eden. Turn off the Atlas map and reboot Android to stop both helpers. Back up the exact old components before replacing them. Verify package, device and folder contents before deleting anything.
+
+- Uninstall **HK Map Atlas** (`dev.hkmap.atlas`) to remove its app data and overlay permission. This resets preferences. Leave the legacy `dev.hkmap.companion` package alone unless separately requested.
+- Remove only `HK Map Live/exefs/<Build ID>.ips` for the four IDs above under `/sdcard/Android/data/<Eden package>/files/load/0100633007D48000/`. Remove empty Atlas directories. Never remove the parent load folder, Eden or its `nand` directory.
+- Remove the two helper files `/data/local/tmp/hk-map-relay` and `/data/local/tmp/hk-map-journal` and their same-name `.log` files if no longer needed. Review any install backups separately. On upgrades, setup reports paths named `hk-map-backup-<token>` under Eden’s files directory and `.backup-<token>` beside replaced helpers.
+- For rollback, restore a matching previous APK, patches and helpers together and recheck the add-on state. Android may require uninstalling Atlas before downgrading. Disable USB debugging when no longer needed.
+
+## Build from source
+
+Use a clean linked worktree following [AGENTS.md](AGENTS.md). The developer scripts use a POSIX shell. Put JDK 17, `zip`, Python 3.10+, Go 1.21+ and a matching LLVM suite on PATH. The verified tools included LLVM 20.1.8 and Go 1.27.5. Install Android SDK platform 35 and build tools 35.0.0. Set `ANDROID_SDK_ROOT` or `ANDROID_HOME`. Optional overrides are `HK_MAP_PLATFORM_JAR` and `HK_MAP_BUILD_TOOLS`.
+
+```sh
+sh build.sh
+python3 -B -W error -m unittest discover -s tests -p 'test_*.py'
+go test tools/live/relay.go tools/live/relay_test.go
+go test tools/journal/read.go tools/journal/read_test.go
+python3 tools/live/build-patch.py --capture-compass
+```
+
+The debug build runs all Java tests and creates `build/hk-map-debug.apk`. The patch builder finds `llvm-objcopy`, `llvm-readelf` and `clang`, including versioned LLVM 20 commands. Use `--objcopy` and `--clang` for explicit paths. The release builder also cross-compiles both static ARM64 helpers and packages the player kit.
+
+For a release, supply your own signing keystore outside Git. Set `HK_MAP_KEYSTORE`, `HK_MAP_KEY_ALIAS` and `HK_MAP_STORE_PASSWORD` through a private environment. Set `HK_MAP_KEY_PASSWORD` if the key has a distinct password. Keep the same signing identity for updates. Never commit the key or credentials.
+
+```sh
+sh tools/release.sh
+cd build
+unzip -t HK-Map-Atlas.zip
+```
+
+Publish only `HK-Map-Atlas.zip` and `HK-Map-Atlas.zip.sha256` from the build directory. Extract a fresh copy in a different directory and repeat the player install and checks. Verify that the save is unchanged across installation, that the setup works without local route imports, and that the public download matches the tested bytes. Record version, checks and limits in [FEATURES.md](FEATURES.md).

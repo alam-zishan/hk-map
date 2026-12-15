@@ -1,4 +1,4 @@
-// The Thor relay reads local position packets, Eden logs, and Odin Controller events.
+// The Android relay reads local position packets, Eden logs and optional gamepad events.
 // It sends frames to HK Map over loopback.
 package main
 
@@ -493,24 +493,80 @@ type buttons struct {
 	l3 bool
 }
 
-func controllerPath() string {
-	names, _ := filepath.Glob("/sys/class/input/event*/device/name")
-	for _, file := range names {
-		name, err := os.ReadFile(file)
-		if err == nil && strings.TrimSpace(string(name)) == "Odin Controller" {
-			return filepath.Join("/dev/input", filepath.Base(filepath.Dir(filepath.Dir(file))))
+const (
+	buttonL1 = 310 // Linux BTN_TL
+	buttonL3 = 317 // Linux BTN_THUMBL
+)
+
+func gamepadKeys(keys []byte) bool {
+	// ARM64 sysfs lists 64-bit capability words, highest word first.
+	words := strings.Fields(string(keys))
+	for _, code := range []int{buttonL1, buttonL3} {
+		index := len(words) - 1 - code/64
+		if index < 0 {
+			return false
+		}
+		word, err := strconv.ParseUint(words[index], 16, 64)
+		if err != nil || word&(1<<(code%64)) == 0 {
+			return false
 		}
 	}
-	return ""
+	return true
 }
 
-func watchController(states chan<- buttons) {
+func controllerPath(root, selection string) (string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	var candidate string
+	var multiple bool
+	for _, entry := range entries {
+		node := entry.Name()
+		number, ok := strings.CutPrefix(node, "event")
+		if !ok || (selection != "" && selection != "auto" && selection != node) {
+			continue
+		}
+		if _, err := strconv.ParseUint(number, 10, 32); err != nil {
+			continue
+		}
+		device := filepath.Join(root, node, "device")
+		path := filepath.Join("/dev/input", node)
+		// Keep the built-in pad preferred even if its capabilities are unreadable.
+		name, _ := os.ReadFile(filepath.Join(device, "name"))
+		if strings.TrimSpace(string(name)) == "Odin Controller" {
+			return path, nil
+		}
+		keys, err := os.ReadFile(filepath.Join(device, "capabilities", "key"))
+		if err != nil || !gamepadKeys(keys) {
+			continue
+		}
+		multiple = candidate != ""
+		candidate = path
+	}
+	if multiple {
+		return "", fmt.Errorf("multiple gamepads found, set HK_MAP_CONTROLLER to the desired event number (eventN)")
+	}
+	if candidate == "" {
+		return "", fmt.Errorf("no compatible gamepad found for HK_MAP_CONTROLLER=%q", selection)
+	}
+	return candidate, nil
+}
+
+func watchController(selection string, states chan<- buttons) {
+	if selection == "off" {
+		log.Print("Controller input disabled")
+		return
+	}
+	var lastError string
 	for {
-		if path := controllerPath(); path != "" {
-			if err := readController(path, states); err != nil {
-				log.Printf("Controller %s: %v", path, err)
-			}
-			states <- buttons{}
+		path, err := controllerPath("/sys/class/input", selection)
+		if err == nil {
+			err = readController(path, states)
+		}
+		if err != nil && err.Error() != lastError {
+			lastError = err.Error()
+			log.Printf("Controller unavailable (%s). Atlas can still open by touch.", lastError)
 		}
 		time.Sleep(time.Second)
 	}
@@ -522,9 +578,14 @@ func readController(path string, states chan<- buttons) error {
 		return err
 	}
 	defer file.Close()
-	log.Printf("Reading Odin Controller at %s", path)
+	log.Printf("Reading controller at %s", path)
 	var event [24]byte // Linux input_event on 64-bit ARM.
 	var state buttons
+	defer func() {
+		if state != (buttons{}) {
+			states <- buttons{}
+		}
+	}()
 	for {
 		if _, err := io.ReadFull(file, event[:]); err != nil {
 			return err
@@ -536,9 +597,9 @@ func readController(path string, states chan<- buttons) error {
 			continue
 		}
 		switch code {
-		case 310:
+		case buttonL1:
 			state.l1 = value == 1
-		case 317:
+		case buttonL3:
 			state.l3 = value == 1
 		default:
 			continue
@@ -929,7 +990,7 @@ func main() {
 	log.Printf("HK Map relay started with %d recorded crossings", len(seed))
 	debugRelay := os.Getenv("HK_MAP_RELAY_DEBUG") == "1"
 	controller := make(chan buttons, 16)
-	go watchController(controller)
+	go watchController(os.Getenv("HK_MAP_CONTROLLER"), controller)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	updates := make(chan guestUpdate, 1)

@@ -193,7 +193,7 @@ final class JournalView extends LinearLayout {
             } catch (IOException | SecurityException problem) {
                 post(() -> publish(requested, null, "Save unavailable".equals(problem.getMessage())
                         ? "Waiting for a complete save from this slot. Atlas will retry automatically."
-                        : "Start the journal reader on the Thor with tools/start-journal.sh. Atlas will retry automatically."));
+                        : "Run python3 setup.py start on your computer to reconnect the journal. Atlas will retry automatically."));
             }
         }, "hk-map-journal").start();
     }
