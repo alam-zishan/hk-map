@@ -44,6 +44,10 @@ Updated December 14, 2026 for the local 0.4.2 build. Tested on an AYN Thor with 
 4. For full coverage use a test save to cross each area boundary, buy missing maps, add a new room at a bench, reload, change saves, die, and reclaim a Shade. Verify the artwork and markers against the in-game map before and after each change. These live checks remain open.
 5. Run `sh build.sh` and `go test tools/live/relay.go tools/live/relay_test.go`. [Atlas tests](tests/MapTest.java#L191) · [Artwork tests](tests/MapTest.java#L228) · [Line tests](tests/MapTest.java#L247) · [Crossing tests](tools/live/relay_test.go#L227).
 
+## Journal reader
+
+An optional [read-only helper](tools/journal/read.go#L21) reads the matching Switch slot in one selected Eden user directory. Only the [companion UID](tools/journal/server_linux.go#L15) can request values. The [snapshot parser](src/dev/hkmap/companion/JournalSnapshot.java#L17) checks slot and message boundaries. Go and [Java tests](tests/JournalSnapshotTest.java#L15) cover malformed, truncated and mismatched data. [Start the reader](tools/start-journal.sh) after each reboot.
+
 ## Proposed journal
 
 No journal or external data download ships in this build. Track grubs, Dreamers, powers such as Mothwing Cloak, Crystal Heart and Monarch Wings, plus local fauna and area notes. Use verified Switch save flags for progress. Hide a boss behind `???` until a saved defeat or a fight-specific event confirms the encounter. A room visit alone is insufficient. After confirmation, reveal the name, portrait, location and a short description. Use original or licensed assets.
