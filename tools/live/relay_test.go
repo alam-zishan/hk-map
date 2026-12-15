@@ -162,14 +162,83 @@ func TestNativeImageCache(t *testing.T) {
 	if got := cache.get(basin); !bytes.Equal(got, []byte{1}) {
 		t.Fatal("revisit must find its existing image")
 	}
-	cache.put(regionKey{identity: areaIdentity{root: 10}}, []byte{3})
+	cache.put(regionKey{identity: areaIdentity{root: 100}}, []byte{3})
 	if cache.get(regionKey{identity: areaIdentity{root: 1}}) != nil || len(cache) != imageCacheSize {
-		t.Fatal("the sixth image must evict the least recently used area")
+		t.Fatal("the fifteenth image must evict the least recently used area")
 	}
 	newRevision := basin
 	newRevision.version++
 	cache.put(newRevision, []byte{4})
 	if cache.get(basin) != nil || !bytes.Equal(cache.get(newRevision), []byte{4}) || len(cache) != imageCacheSize {
 		t.Fatal("a bench revision must replace the previous image of that area")
+	}
+}
+
+func TestLiveAtlas(t *testing.T) {
+	// A mapped room, centered compass and a Shade in the same room.
+	row := strings.Fields("00000020 Crystal_Peak Mines_18 00000001 00000051 1 3f000000 3f000000 0000000e 000000a0 00000001 " +
+		"3f000000 3f000000 3d800000 3e000000 00000000 00000000 00000000 00000000 3f800000 3f800000 " +
+		"00000007 00000001 00000000 00000000 00000009 3f000000 3f000000 3d800000 3e000000 00000000 00000000 Mines_23 Mines_23")
+	s, ok := parseMapSnapshot(row)
+	if !ok || s.obs.room != "Mines_23" || s.placement != (rect{-8, -4, 8, 4}) || s.tile != 9 || !s.obs.bounds.contains(.5, .5) {
+		t.Fatalf("bad layout: %+v", s)
+	}
+	a := newAtlas([]crossing{{1, s.root, "Mines_18", "Mines_23"}, {1, s.root, "Mines_18", "Hidden"}, {2, s.root, "Mines_23", "Mines_18"}})
+	absent := "-\t-\t-"
+	if a.shade(s) != absent {
+		t.Fatal("Shade cannot reveal a hidden room")
+	}
+	a.update(mapSnapshot{}, s)
+	if !strings.HasPrefix(a.shade(s), "Mines_23\t0.5000000") {
+		t.Fatalf("missing Shade: %q", a.shade(s))
+	}
+	s.obs.room = "Mines_18"
+	a.update(s, s)
+	var output bytes.Buffer
+	if err := a.send(&output, "Test", s, false); err != nil || !strings.Contains(output.String(), "Mines_18\tMines_23\n") || strings.Contains(output.String(), "Hidden") || strings.Contains(output.String(), "Mines_23\tMines_18") {
+		t.Fatalf("layout leaked other saves or hidden paths: %s", output.String())
+	}
+	s.obs.dead = true
+	a.update(s, s)
+	if a.shade(s) != absent {
+		t.Fatal("showed a route before respawn")
+	}
+	s.obs.dead = false
+	a.update(s, s)
+	a.update(s, s)
+	if a.life != 1 {
+		t.Fatal("death must advance one life")
+	}
+	s.obs.limited = false
+	if a.shade(s) != absent {
+		t.Fatal("recovered Shade still visible")
+	}
+	s.obs.limited = true
+	s.version++
+	if a.shade(s) != absent {
+		t.Fatal("old revision leaked")
+	}
+	row[25] = "0000000f"
+	if _, ok := parseMapSnapshot(row); ok {
+		t.Fatal("out-of-range area slot")
+	}
+}
+
+func TestRecordedCrossing(t *testing.T) {
+	first := "HKMAP-CAPTURE/1 00000020 Crystal_Peak Mines_18 00000001 00000051 1 3f000000 3f000000 0000000e 000000a0 00000001"
+	second := strings.NewReplacer("00000020", "00000028", "Mines_18", "Mines_11", "3f000000", "3f010000").Replace(first)
+	var data bytes.Buffer
+	if err := learn(strings.NewReader(first+"\n"+second+"\n"+first+"\n"+second+"\n"), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.String() != "\x01\xa0\x08\x08Mines_18Mines_11" {
+		t.Fatalf("expected a single forward crossing: %q", data.Bytes())
+	}
+	for _, skip := range []string{"00000028 00000048", "3f010000 3e800000", "Mines_11 Room_Tram", "00000051 00000052", "00000001 00000002"} {
+		parts := strings.Fields(skip)
+		data.Reset()
+		if err := learn(strings.NewReader(first+"\n"+strings.ReplaceAll(second, parts[0], parts[1])), &data); err != nil || data.Len() != 0 {
+			t.Fatalf("unsafe inferred crossing %q", skip)
+		}
 	}
 }

@@ -21,9 +21,9 @@ import android.widget.Toast;
 
 public final class SetupActivity extends Activity {
     static final String PREFERENCES = "hk-map";
-    static final int BACKGROUND = 0xff1c1b25;
+    static final int BACKGROUND = 0xff10121d;
     static final int TEXT = 0xfff2edf1;
-    static final int MUTED = 0xffc4b8c8;
+    static final int MUTED = 0xffb6bed1;
     private static final int PICK_IMAGE = 1;
 
     private SharedPreferences preferences;
@@ -47,7 +47,7 @@ public final class SetupActivity extends Activity {
         scroll.addView(content);
         setContentView(scroll);
 
-        TextView title = label("HK Map", 34, TEXT);
+        TextView title = label("HK Map Atlas", 30, TEXT);
         title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
         content.addView(title);
         content.addView(label("Hollow Knight · " + MapSession.PROGRAM_ID, 15, MUTED));
@@ -58,8 +58,16 @@ public final class SetupActivity extends Activity {
         enable.setChecked(preferences.getBoolean(MapSession.ENABLED_KEY, false));
         content.addView(enable);
 
+        content.addView(label("Open pins the first available area. Tap World to explore Hallownest. Hold L1 and click L3 to pin again.", 15, MUTED));
+        Button start = new Button(this);
+        start.setAllCaps(false);
+        start.setText("Open on bottom screen");
+        start.setEnabled(enable.isChecked());
+        start.setOnClickListener(view -> openMap());
+        content.addView(start);
+
         EditText input = new EditText(this);
-        input.setHint("Map area ID");
+        input.setHint("Optional demo area ID");
         input.setText(preferences.getString("lastArea", ""));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setSingleLine(true);
@@ -68,19 +76,12 @@ public final class SetupActivity extends Activity {
 
         Button choose = new Button(this);
         choose.setAllCaps(false);
-        choose.setText("Choose map image");
+        choose.setText("Choose demo image");
         choose.setOnClickListener(view -> chooseImage());
         content.addView(choose);
 
-        imageStatus = label("The live room route needs no image. Demo images are optional.", 15, MUTED);
+        imageStatus = label("Live maps come directly from Hollow Knight.", 15, MUTED);
         content.addView(imageStatus);
-        Button start = new Button(this);
-        start.setAllCaps(false);
-        start.setText("Open on bottom screen");
-        start.setEnabled(enable.isChecked());
-        start.setOnClickListener(view -> openMap());
-        content.addView(start);
-
         enable.setOnCheckedChangeListener((button, enabled) -> {
             preferences.edit().putBoolean(MapSession.ENABLED_KEY, enabled).apply();
             start.setEnabled(enabled);

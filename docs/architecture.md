@@ -1,6 +1,6 @@
 # HK Map architecture and run guide
 
-HK Map 0.3.8 has three runtime components on the AYN Thor.
+[HK Map Atlas 0.4.0](../FEATURES.md) has three runtime components on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
@@ -62,7 +62,9 @@ It leaves the Quick Map state machine in its current state. [Resolver](../tools/
 
 The game checks for a new capture every eight game frames.
 The cache key uses the save session, native map root, and version of the game's mapped-room list.
-The game keeps five slots for the last completed revisions and camera projection data.
+The game keeps 14 slots for the last completed revisions and camera projection data.
+The active area has priority. Background captures then iterate the other owned GameMap fields.
+Resting Grounds uses field `0xd8`. The neighboring `0xd0` field contains Queen’s Gardens.
 A new mapped-room list starts a new save session, even when the save profile number stays the same.
 A room change within the same area or a revisit can reuse the stored image when that key matches.
 A bench visit triggers a new capture if the game's map update changes the list version.
@@ -80,7 +82,7 @@ The private camera frames room art and nearby labels and leaves the upper displa
 The marker needs a second calculation because Unity room coordinates are measured in game units.
 The patch uses the current room's sprite bounds and scene rectangle to calculate the compass point on the area map.
 For cases such as the tram interior, the game supplies a door position and room reference.
-The patch saves three camera reference points at image capture and uses them to turn each new compass position into fractions of that exact PNG.
+The patch saves a camera origin and two axis scales at image capture and uses them to turn each new compass position into fractions of that exact PNG.
 It flips Y so `(0, 0)` means the upper-left corner.
 For example, `(0.5, 0.25)` is halfway across and a quarter of the way down.
 The patch supplies a marker only when the Wayward Compass is equipped and it can project the position for the current map. [Projection code](../tools/live/project.c)
@@ -109,17 +111,29 @@ The owned field is `1` or `0`.
 HKMAP-CAPTURE/1 frame area room profile revision owned u v zone root_offset save_generation
 ```
 
+Atlas appends 23 fields after `save_generation`. The first 21 are eight-digit hex words. The final two are scene names or `-`.
+
+```text
+origin_x origin_y dx dy area_x area_y room_x room_y half_width half_height health soul_limited shade_x shade_y
+tile_slot tile_origin_x tile_origin_y tile_dx tile_dy tile_area_x tile_area_y shade_scene mapped_scene
+```
+
+The private camera calibration maps the active area's local coordinates into its PNG. Background tiles carry their own calibration and area position. One mapped room is sampled per position update. [Projection](../tools/live/project.c) · [State](../tools/live/capture-state.inc)
+
 The native TCP frame has tab-separated fields.
 The image header also contains the byte count of the PNG that follows it.
 
 ```text
 HKMAP/3      program_id build_id area room u v l1 l3 session revision owned life shade_room shade_u shade_v
 HKMAP/IMAGE  program_id build_id session area revision png_bytes room_count passage_count
+HKMAP/LAYOUT program_id build_id session area revision 0 room_count passage_count left top right bottom
+HKMAP/TILE   program_id build_id session area revision png_bytes 0 0 left top right bottom
 ```
 
 `u` and `v` carry the projected position or a pair of dashes.
-The live relay sends zero rooms and passages and leaves the Shade fields empty.
-The demo feed fills those fields for room crop and routing tests.
+The live image arrives first. Layout records update its world rectangle, mapped room rectangles and directed passages without retransmitting pixels.
+Each room row has a scene ID and four normalized edges. Each passage row has source and destination IDs. A tile carries a world rectangle and PNG for another owned area.
+Shade fields are present only for a valid unresolved Shade inside a mapped room. The relay derives a life change from a zero-to-positive health transition.
 The single-patch room view uses `HKMAP/2` records with room-local X and Y, which draw a trail for the current room. [Relay](../tools/live/relay.go) · [Receiver](../src/dev/hkmap/companion/TelemetryServer.java)
 
 ## 4. Draw the lower map and handle pinning
@@ -136,16 +150,17 @@ The window stays out of keyboard and gamepad focus.
 `MapSession` checks the title and Build ID and applies the L1 and L3 button transitions.
 It hides the overlay if the feed stops for 1.5 seconds.
 A new game session clears the pin and cache.
-The relay and app each retain up to five compressed area images in RAM.
-The sixth area evicts the least recently viewed image.
+An explicit open pins the first available owned area once. The relay and app retain up to 14 compressed area images each in RAM.
 The relay keeps the observed zones for a root in a session map and prints a registration record when it sees a new pair.
 The relay clears these records at a session change.
-The app also caches up to five decoded images.
-Five full-size RGBA images use about 40 MiB, plus compressed PNG bytes and temporary memory.
+The app caches two decoded area images at about 7.91 MiB each.
+World decodes on a worker thread, trims detached Quick Map lettering on a copy and draws cropped tiles at their native positions.
+Screen-space area labels avoid each other and the two markers. The original area PNG remains intact. [World rendering](../src/dev/hkmap/companion/WorldAtlas.java)
+Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
 
 While the map is visible, the app checks for updates about every 16 milliseconds.
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.
-Follow Knight calculates that transform around the current marker on each position update.
+Follow calculates that transform around the current marker on each position update.
 Unpin removes the overlay window and exposes the lower app underneath. [Session](../src/dev/hkmap/companion/MapSession.java) · [Display setup](../src/dev/hkmap/companion/SetupActivity.java) · [Renderer](../src/dev/hkmap/companion/MapService.java)
 
 ## Requirements
@@ -225,7 +240,7 @@ adb -s "$SERIAL" push 'build/capture-compass/HK Map Live/exefs/'*.ips "$ADDON/"
 
 ### 4. Start the app and the relay
 
-Open **HK Map**, turn on **Enable bottom-screen map**, and select **Open on bottom screen**.
+Open **HK Map Atlas**, turn on **Enable bottom-screen map**, and select **Open on bottom screen**.
 Grant **Display over other apps** when Android asks, then select **Open on bottom screen** again.
 Check for an existing relay process before starting another.
 Start the relay before loading a save so it can see new image records from the beginning of the game session.
@@ -238,9 +253,9 @@ adb -s "$SERIAL" shell pidof hk-map-relay
 ```
 
 Open Hollow Knight in Eden and load a save in a supported area with the map and Wayward Compass.
-Hold L1, click L3, then release L1.
+Resume Eden if needed. When the map is unpinned, hold L1, click L3, then release L1.
 Walk or jump and verify that the lower marker updates.
-Check Follow Knight, Reset, and L3 unpin.
+Check Follow, Reset, and L3 unpin.
 Restart the relay after a Thor reboot.
 Start HK Map again if its service has stopped.
 

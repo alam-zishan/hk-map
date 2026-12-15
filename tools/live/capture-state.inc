@@ -1,7 +1,7 @@
 // x0 HeroController, w1 capture ID, x2 ASCII room, w3 room length.
 #ifdef HK_MAP_CAPTURE_COMPASS
 #define CAPTURE_STATE_LINK 200
-#define CAPTURE_STATE_FRAME 256
+#define CAPTURE_STATE_FRAME 768
 #define CAPTURE_STATE_ARGS 208
 #else
 #define CAPTURE_STATE_LINK 120
@@ -38,6 +38,16 @@ capture_state:
 #ifdef HK_MAP_CAPTURE_COMPASS
     sub sp, sp, #CAPTURE_STATE_FRAME
     stp x4, x7, [sp, #184]
+    stp xzr, xzr, [sp, #64]
+    stp xzr, xzr, [sp, #80]
+    str xzr, [sp, #96]
+    str xzr, [sp, #128]
+    ldr w9, [x8, #0x2c] // health
+    ldrb w14, [x8, #0x74] // soulLimited
+    stp w9, w14, [sp, #104]
+    ldr x9, [x8, #0xf0] // shadeMapPos.xy
+    ldr x14, [x8, #0xc0] // shadeScene
+    stp x9, x14, [sp, #112]
 #else
     ldrb w16, [x8, #0xb10] // PlayerData.mapAbyss
 #ifdef HK_MAP_CAPTURE_PROJECT
@@ -57,6 +67,7 @@ capture_state:
     mov x1, x0
     mov x0, x4 // Main module base
 #ifdef HK_MAP_CAPTURE_COMPASS
+    add x4, sp, #64
     mov w2, w6
     ldr w3, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
     orr x3, x11, x3, lsl #32
@@ -69,7 +80,11 @@ capture_state:
     ldp w11, w16, [sp, #CAPTURE_STATE_ARGS + 24]
 capture_marker_ready:
 #endif
+#ifdef HK_MAP_CAPTURE_COMPASS
+    add x12, sp, #256 // Up to 512 bytes for names, position and map layout.
+#else
     mov x12, sp
+#endif
     adr x9, capture_state_prefix
     bl capture_copy_string
     adr x13, digits
@@ -127,18 +142,31 @@ capture_log_state:
     bl capture_hexword
     ldr w14, [x7, #HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE]
     bl capture_hexword
-    mov w8, #10
-    sturb w8, [x12, #-1]
+    add x9, sp, #64
+    mov w10, #14
+capture_layout:
+    ldr w14, [x9], #4
+    bl capture_hexword
+    subs w10, w10, #1
+    b.ne capture_layout
+    add x9, x7, #HK_MAP_PREFETCH - HK_MAP_ACTIVE
+    mov w10, #7
+capture_tile:
+    ldr w14, [x9], #4
+    bl capture_hexword
+    subs w10, w10, #1
+    b.ne capture_tile
+    .word 0xa7000086 // Append two bounded scene names (Shade and mapped sprite).
     mov w3, w1 // Unity frame
     ldr x0, [sp, #184] // main module base
-    mov x1, sp
+    add x1, sp, #256
     sub x2, x12, x1
     stp w3, w2, [sp, #240]
     .word 0xa7000084 // Publish the complete snapshot over loopback
     ldp w8, w1, [sp, #240]
     tst w8, #7
     b.ne capture_state_done
-    mov x0, sp
+    add x0, sp, #256
 #else
     mov x0, sp
     sub x1, x12, x0

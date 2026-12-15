@@ -7,10 +7,8 @@ Keep the current life's trail and the previous life's trail.
 
 ## Companion status
 
-Version 0.3.0 rotates the two trails when the regional feed reports a new life.
-It offers the Shade route when the marker is in a visible room and inside the current map view.
-The Thor test uses a generated death and Shade.
-The Switch probe reads the Shade scene, and the live death event and marker projection still need game tests.
+Atlas 0.4.0 projects the active Shade from the game into the current owned map. The Thor displayed the correct marker and a four-room guide to an existing Shade in Crystal Peak. The relay infers life changes from health. A fresh death, Jiji and recovery still need live verification.
+See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
 ## What the game can tell us
 

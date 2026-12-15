@@ -24,7 +24,7 @@ typedef struct {
     char name[40];
 } ActiveArea;
 
-_Static_assert(sizeof(ActiveArea) == HK_MAP_SLOT_ROOTS - HK_MAP_ACTIVE,
+_Static_assert(sizeof(ActiveArea) == HK_MAP_SAVE_EPOCH - HK_MAP_ACTIVE,
                "Active selection must end before the cache slots");
 
 _Static_assert(offsetof(ActiveArea, offset) == HK_MAP_ACTIVE_ROOT
@@ -214,6 +214,14 @@ void resolve_area(uintptr_t main, Object hero, unsigned frame) {
         }
         if (method_name) {
             unsigned offset = root_offset(main, map, method_name);
+            // Resting Grounds also activates a neighbouring root. Resolve the
+            // two adjacent fields by the actual ownership test on this build.
+            if ((offset == 0xd0 || offset == 0xd8) && area->ownership) {
+                const String *flag = area->ownership;
+                if (flag->length > 4 && flag->characters[3] == 'R') {
+                    offset = flag->characters[4] == 'e' ? 0xd8 : 0xd0;
+                }
+            }
             if (offset && field(field(map, offset), 0x10)) {
                 Object (*const localize)(Object, Object, Object, Object) = (void *)(main + 0x3eca28);
                 Object title = key && sheet ? localize(0, key, sheet, 0) : 0;
@@ -225,15 +233,9 @@ void resolve_area(uintptr_t main, Object hero, unsigned frame) {
     }
     Object mapped_list = field(field(hero, 0x480), 0xac8);
     Object *previous_list = (void *)(main + HK_MAP_MAPPED_LIST);
-    uint8_t *roots = (void *)(main + HK_MAP_SLOT_ROOTS);
-    unsigned *used = (void *)(main + HK_MAP_SLOT_USED);
     if (mapped_list && mapped_list != *previous_list) {
         *previous_list = mapped_list;
         ++*(unsigned *)(main + HK_MAP_SAVE_EPOCH);
-        for (unsigned i = 0; i < HK_MAP_CACHE_SIZE; ++i) {
-            roots[i] = 0;
-            used[i] = 0;
-        }
     }
     area->owned = 0;
     if (!area->offset) {
@@ -244,22 +246,18 @@ void resolve_area(uintptr_t main, Object hero, unsigned frame) {
         return;
     }
     area->owned = 1;
-    unsigned oldest = 0;
-    for (unsigned i = 0; i < HK_MAP_CACHE_SIZE; ++i) {
-        if (roots[i] == area->offset) {
-            oldest = i;
-            break;
-        }
-        if (used[i] < used[oldest]) {
-            oldest = i;
+    area->slot = 1 + (area->offset - 0x80) / 8;
+
+    // Amortize layout discovery. One additional mapped scene per sample.
+    Object *sample = (Object *)(main + HK_MAP_SCAN_ROOM);
+    *sample = 0;
+    Array *items = field(mapped_list, 0x10);
+    if (items) {
+        unsigned count = *(unsigned *)((uintptr_t)mapped_list + 0x18);
+        unsigned *index = (unsigned *)(main + HK_MAP_SCAN_INDEX);
+        if (count && count <= items->count) {
+            *index = (*index + 1) % count;
+            *sample = items->items[*index];
         }
     }
-    if (roots[oldest] != area->offset) {
-        roots[oldest] = area->offset;
-        ((uint64_t *)(main + HK_MAP_COMPLETED_REVISIONS))[oldest] = 0;
-        ((uint64_t *)(main + HK_MAP_PROJECTION))[oldest * 6] = 0;
-        ((unsigned *)(main + HK_MAP_RETRY_FRAME))[oldest] = 0;
-    }
-    used[oldest] = frame;
-    area->slot = oldest + 1;
 }
