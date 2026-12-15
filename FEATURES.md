@@ -53,3 +53,9 @@ For battle history, distinguish prior victories from attempts observed since tra
 ## Design and history
 
 [Route design](features/route.md) · [Shade recovery design](features/death-route.md) · [Architecture and protocol](docs/architecture.md) · [Earlier product design](docs/product-design.md) · [Implementation history](work-explanation.md) · [Agent workflow](AGENTS.md)
+
+## Area journal
+
+[AreaJournal.areas](src/dev/hkmap/companion/AreaJournal.java#L159) shows the current area first, followed by mapped areas. Other areas stay hidden behind a count. The [catalog](src/dev/hkmap/companion/AreaJournal.java#L18) covers all 14 roots and 49 creatures. [AreaJournal.fields](src/dev/hkmap/companion/AreaJournal.java#L148) tracks 48 species by saved defeat anywhere. Crawlid is informational. [Sources and limits](features/area-journal.md).
+
+**Local checks.** Java 17 tests passed for [spoiler protection](tests/AreaJournalTest.java#L36), [all 14 roots](tests/AreaJournalTest.java#L47) and [individual flags](tests/AreaJournalTest.java#L83). All 62 keys were booleans in one Switch sample. Live unlocks and defeat updates still need a device check.
