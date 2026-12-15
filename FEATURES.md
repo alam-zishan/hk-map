@@ -59,3 +59,9 @@ For battle history, distinguish prior victories from attempts observed since tra
 [Profile](src/dev/hkmap/companion/KnightJournal.java#L79) shows saved stats, grubs, rewards and Dreamer seals. The [Abilities page](src/dev/hkmap/companion/KnightJournal.java#L146) lists 19 powers, spells and arts. [Inventory](src/dev/hkmap/companion/KnightJournal.java#L190) tracks supplies, keys, relics and map tools. The [Charms page](src/dev/hkmap/companion/KnightJournal.java#L300) puts equipped charms first and tracks alternate forms in the same 40 slots.
 
 Values can lag behind play until the next save. Missing data stays unknown. One local Switch snapshot supplied all 221 scalar fields. [Java 17 tests](tests/KnightJournalTest.java#L13) passed for partial saves, upgrades, key use, rewards and charm states. Quest transitions and alternate forms still need device checks. [Field evidence and test steps](features/knight-journal.md)
+
+## Charm illustrations
+
+[CharmInk.draw](src/dev/hkmap/companion/CharmInk.java#L117) draws original enamel miniatures in a transparent 64 × 64 square. [Eight settings](src/dev/hkmap/companion/CharmInk.java#L21), [twelve gem colors](src/dev/hkmap/companion/CharmInk.java#L35) and [hand-drawn symbols](src/dev/hkmap/companion/CharmInk.java#L166) cover the 40 slots, six alternate forms and two labels for uncertain forms. The caller controls size and dimming. Unknown names return false without drawing.
+
+**Checks.** Compiled against Android 35. [CharmInkTest.main](tests/CharmInkTest.java#L9) passed for all 48 names and rejected unrelated entries. A local Java2D preview checked the drawings at 38, 80 and 112 pixels and confirmed the canvas transform stayed intact. Android rendering and dimming still need a device check.
