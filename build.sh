@@ -13,12 +13,14 @@ fi
 mkdir -p build/classes build/dex build/tests
 find build/classes -type f -name '*.class' -delete
 javac --release 17 -cp "$platform" -d build/classes src/dev/hkmap/companion/*.java
-javac --release 17 -cp build/classes -d build/tests tests/MapTest.java
-java -cp build/classes:build/tests dev.hkmap.companion.MapTest
+javac --release 17 -cp "build/classes:$platform" -d build/tests tests/*Test.java
+for test in tests/*Test.java; do
+    java -cp "build/classes:build/tests:$platform" "dev.hkmap.companion.$(basename "$test" .java)"
+done
 
 "$tools/aapt2" compile --dir res -o build/resources.zip
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml \
-    --min-sdk-version 33 --target-sdk-version 35 --version-code 15 --version-name 0.4.2 \
+    --min-sdk-version 33 --target-sdk-version 35 --version-code 16 --version-name 0.5.0 \
     --rename-manifest-package "${HK_MAP_PACKAGE:-dev.hkmap.companion}" \
     -o build/resources.apk build/resources.zip
 jar --create --file build/classes.jar -C build/classes .

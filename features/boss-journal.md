@@ -6,11 +6,15 @@ This page names late fights. In Atlas, each [hidden row](../src/dev/hkmap/compan
 
 The [roster](../src/dev/hkmap/companion/BossJournal.java#L54) covers [47 fights and variants](https://hollowknight.wiki/w/Bosses_%28Hollow_Knight%29), including Zote’s arena duel. The Hunter and Tiso have no fight. Repeated encounters with the same boss share one entry. Locations describe where the fight appears in the game. A victory can come from another arena.
 
-Switch 1.3.2.9 predates [Godmaster 1.4.2.4](https://hollowknight.wiki/w/Godmaster). Forty fights are available on that patch. The other seven stay hidden on it. They are Brothers Oro & Mato, Paintmaster Sheo, Great Nailsage Sly, Pure Vessel, Sisters of Battle, Winged Nosk and Absolute Radiance.
+Switch 1.3.2.9 predates [Godmaster 1.4.2.4](https://hollowknight.wiki/w/Godmaster). Forty fights are available on that patch. The [Switch roster](../src/dev/hkmap/companion/BossJournal.java#L220) leaves the other seven out of the list and progress count. They are Brothers Oro & Mato, Paintmaster Sheo, Great Nailsage Sly, Pure Vessel, Sisters of Battle, Winged Nosk and Absolute Radiance.
+
+## Info mode
+
+By default every unconfirmed entry has the same closed-eye symbol and `???` label. **Info mode** moves unconfirmed entries to the top and offers a [short clue](../src/dev/hkmap/companion/BossJournal.java#L283) for each name. Portraits stay hidden. Leaving Bosses resets the toggle. [Tests](../tests/BossJournalTest.java#L155) check every clue and confirm the same results in both modes.
 
 ## Reading a save
 
-[fields()](../src/dev/hkmap/companion/BossJournal.java#L202) lists the playerData keys. Dots mark nested fields. The [decision code](../src/dev/hkmap/companion/BossJournal.java#L233) accepts lowercase `true` for a flag. Missing, false or malformed evidence alone leaves a row hidden. A confirmed win takes priority over an encounter.
+[fields()](../src/dev/hkmap/companion/BossJournal.java#L202) lists the playerData keys. Dots mark nested fields. The [decision code](../src/dev/hkmap/companion/BossJournal.java#L251) accepts lowercase `true` for a flag. Missing, false or malformed evidence alone leaves a row hidden. A confirmed win takes priority over an encounter.
 
 | Evidence | Result and source |
 | --- | --- |
@@ -26,5 +30,5 @@ Room visits, dialogue, grave pins, unlocking a statue, banishment, total play ti
 ## Checks
 
 - **Automated.** [BossJournalTest](../tests/BossJournalTest.java#L13) uses synthetic maps. Run the Java 17 main class `dev.hkmap.companion.BossJournalTest` with `BossJournal` and `JournalEntry`. Coverage includes [false positives](../tests/BossJournalTest.java#L23), [win counts](../tests/BossJournalTest.java#L72), [variant isolation](../tests/BossJournalTest.java#L101) and [roster size](../tests/BossJournalTest.java#L131).
-- **Offline check.** The read-only 1.3.2.9 sample contained 80 of 222 requested keys. It yielded 12 recorded victories, no encounter-only rows and 35 hidden rows. This checks parsing against one save. It cannot verify every trigger.
+- **Offline check.** The read-only 1.3.2.9 sample contained 80 of 222 requested keys. It yielded 12 recorded victories, no encounter-only rows and 35 hidden rows across the full catalog. Of those, 28 appear on this Switch version. This checks parsing against one save. It cannot verify every trigger.
 - **Device checks still open.** Compare a save before a challenge, after leaving a fight and after winning. Switch profiles to check that previous reveals disappear. Godmaster needs a later game build.
