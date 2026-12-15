@@ -1,8 +1,10 @@
 # HK Map
 
+See [current features and device checks](FEATURES.md) for the live 0.4.0 build.
+
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
-The separate room-view build shows position and trail dots in the current room.
+The live map adds fading movement dots, room directions and a zoomable view of all owned areas.
 
 | Upper display | Lower display |
 | --- | --- |
@@ -10,6 +12,7 @@ The separate room-view build shows position and trail dots in the current room.
 
 The screenshots show the Royal Waterways test on an AYN Thor.
 Give [the ADB setup guide](agent-setup.md) to your agent to install the two-screen map.
+Set Eden's per-game **GPU Mode** to **Accurate** for Hollow Knight to capture intact area maps.
 
 Read the [product design](docs/product-design.md) for the player experience and design decisions.
 Read the [architecture and run guide](docs/architecture.md) for the data flow, compatibility, and complete native-map setup.
@@ -25,7 +28,11 @@ Hollow Knight game imagery belongs to its rights holders.
 | Hold L1 | Preview the map. |
 | Click L3 while holding L1 | Pin the map. |
 | Release L1 after pinning | Keep the map open and keep playing. |
-| Tap **Follow Knight** | Zoom to twice the overview scale and keep the Knight centered. |
+| **Open on bottom screen** | Pin the first owned area automatically. Resume Eden if paused. |
+| **World** and **Return** | Explore all charted areas or go back to the live area. Tap an area in World to zoom. |
+| Tap a room in the live area | Show a gold route to a selected point through known crossings. |
+| **Route to Shade** | Fit the route to the active Shade on screen. **Cancel** clears the route. |
+| Tap **Follow** | Zoom to twice the overview scale and keep the Knight centered. |
 | Drag with one finger | Move the pinned map. |
 | Pinch with two fingers | Zoom in or out around your fingers. |
 | Tap **Reset** | Return to the full area view from follow or manual zoom. |
@@ -37,8 +44,8 @@ HK Map 0.3.5 marks your position with a Knight head with a dark cyan outline.
 The marker stays the same size as you zoom.
 HK Map 0.3.7 fits the visible artwork and labels closer to the lower screen edges.
 The header shows the area name, such as Ancient Basin.
-A drag or pinch leaves Follow Knight and gives you manual control.
-Follow Knight stays selected across rooms and area changes while the game runs.
+A drag or pinch leaves Follow and gives you manual control.
+Follow stays selected across rooms and area changes while the game runs.
 
 A game restart clears the live room view's pin.
 After your save loads, hold L1 and click L3 to pin the view again.
@@ -135,18 +142,20 @@ adb -s SERIAL shell 'HK_MAP_EDEN_IMAGE_LOG=/sdcard/Android/data/dev.eden.eden_em
 
 [Capture implementation and comparison results](work-explanation.md#automatic-area-maps)
 
-## Regional map test
+## Regional map and directions
 
-The regional renderer can keep five decoded area images in memory.
+The companion and relay retain compressed maps for all 14 areas. The app keeps two recent full-size decoded images and builds cropped tiles on demand for World.
 It reuses an image when the save session, area, and map revision match.
 Full and cropped views share the image and use the same coordinate transform for the dots and touch.
 The renderer draws no regional image for an unowned area and accepts routes only through rooms listed as visible.
 
 **Route here** selects the room under a tap and offers up to three paths through known, directed passages.
-**Route to Shade** appears when the generated Shade marker is visible and the feed supplies a current position.
+**Route to Shade** appears when an active Shade is visible and the feed supplies a current position.
 **Previous life** shows the prior trail for the active image revision.
-The routes count room crossings and highlight the next known room.
-They currently have room bounds and no exact exit locations.
+A line connects the Knight to the destination. An arrow indicates the next direction.
+The guide uses recorded room crossings and estimates turns from room bounds and artwork. Exact door locations remain unknown.
+
+## Regional demo
 
 To try the generated regional map, start HK Map on the lower display.
 Stop the live relay for the duration of the test so the receiver can accept the demo connection.

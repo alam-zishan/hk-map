@@ -56,7 +56,9 @@ final class TelemetryServer implements Closeable {
                 InputStream input = new BufferedInputStream(connection.getInputStream());
                 String line;
                 while ((line = readFrame(input)) != null) {
-                    if (line.startsWith("HKMAP/IMAGE\t")) {
+                    if (line.startsWith("HKMAP/TILE\t")) {
+                        session.cacheTile(readRegion(line, input));
+                    } else if (line.startsWith("HKMAP/IMAGE\t") || line.startsWith("HKMAP/LAYOUT\t")) {
                         session.cache(readRegion(line, input));
                     } else {
                         session.receive(MapSession.Frame.parse(line), System.nanoTime());
@@ -71,13 +73,15 @@ final class TelemetryServer implements Closeable {
         }
     }
 
-    private static RegionMap readRegion(String header, InputStream input) throws IOException {
+    private RegionMap readRegion(String header, InputStream input) throws IOException {
         String[] fields = header.split("\t", -1);
-        if (fields.length != 9 || !MapSession.matchesGame(fields[1], fields[2])) {
+        boolean layout = fields[0].equals("HKMAP/LAYOUT");
+        boolean tile = fields[0].equals("HKMAP/TILE");
+        if (fields.length != (layout || tile ? 13 : 9) || !MapSession.matchesGame(fields[1], fields[2])) {
             throw new IOException("Invalid map image header");
         }
         RegionMap.Key key = MapSession.mapKey(fields[3], fields[4], fields[5]);
-        int length = boundedInt(fields[6], 33, MAX_IMAGE_BYTES);
+        int length = layout ? boundedInt(fields[6], 0, 0) : boundedInt(fields[6], 33, MAX_IMAGE_BYTES);
         int roomCount = boundedInt(fields[7], 0, 256);
         int passageCount = boundedInt(fields[8], 0, 1024);
         Map<String, RegionMap.Bounds> rooms = new HashMap<>();
@@ -101,6 +105,12 @@ final class TelemetryServer implements Closeable {
             }
         }
         passages.replaceAll((room, entries) -> entries.stream().sorted().collect(Collectors.toUnmodifiableList()));
+        if (layout) {
+            RegionMap active = session.region(key);
+            if (active == null) throw new IOException("Layout without matching art");
+            return new RegionMap(key, active.picture(), Map.copyOf(rooms), Map.copyOf(passages),
+                    RegionMap.Bounds.world(fields));
+        }
         byte[] picture = input.readNBytes(length);
         if (picture.length != length) {
             throw new IOException("Incomplete map image");
@@ -115,7 +125,8 @@ final class TelemetryServer implements Closeable {
                 || (long) width * height > 2_097_152) {
             throw new IOException("Map image is too large");
         }
-        return new RegionMap(key, picture, Map.copyOf(rooms), Map.copyOf(passages));
+        return new RegionMap(key, picture, Map.copyOf(rooms), Map.copyOf(passages),
+                tile ? RegionMap.Bounds.world(fields) : null);
     }
 
     private static int boundedInt(String value, int minimum, int maximum) throws IOException {

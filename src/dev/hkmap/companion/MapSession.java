@@ -11,7 +11,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 final class MapSession {
-    static final int MAP_CACHE_SIZE = 5;
+    static final int MAP_CACHE_SIZE = 14;
+    static final long TRAIL_AGE = TimeUnit.SECONDS.toNanos(18);
     static final String PROGRAM_ID = "0100633007D48000";
     static final String BUILD_ID = "155C8506C654FB4DB14CC3AA668D029E";
     static final String ENABLED_KEY = "enabled." + PROGRAM_ID;
@@ -21,7 +22,11 @@ final class MapSession {
     private static final Pattern AREA_INITIAL = Pattern.compile("\\b[a-z]");
 
     record NativeState(RegionMap.Key key, boolean owned, long life, String shadeRoom, RegionMap.Point shade) {}
-    record TrailPoint(RegionMap.Key key, String room, RegionMap.Point point) {}
+    record TrailPoint(RegionMap.Key key, String room, RegionMap.Point point, long time) {
+        double strength(long now) {
+            return Math.min(1, Math.max(0, 1 - (double) (now - time) / TRAIL_AGE));
+        }
+    }
 
     record Frame(String area, String room, double x, double y, boolean l1, boolean l3,
                  boolean roomCoordinates, NativeState nativeState) {
@@ -84,6 +89,7 @@ final class MapSession {
     private Frame frame;
     private long lastFrame;
     private boolean pinned;
+    private boolean openRequested;
     private boolean waitForL1Up;
     private String nativeSession;
     private long life;
@@ -149,13 +155,16 @@ final class MapSession {
                 current = new ArrayDeque<>();
                 life = state.life();
             }
+            if (!state.owned()) {
+                maps.keySet().removeIf(key -> key.area().equals(state.key().area()));
+            }
             RegionMap region = maps.get(state.key());
             RegionMap.Point projected = new RegionMap.Point(next.x(), next.y());
             if (state.owned() && region != null && region.contains(next.room(), projected)) {
-                TrailPoint point = new TrailPoint(state.key(), next.room(), projected);
+                TrailPoint point = new TrailPoint(state.key(), next.room(), projected, now);
                 TrailPoint last = current.peekLast();
                 if (last == null || !last.key().equals(point.key()) || !last.room().equals(point.room())
-                        || Math.hypot(last.point().x() - next.x(), last.point().y() - next.y()) >= 0.005) {
+                        || Math.hypot((last.point().x() - next.x()) * 1920, (last.point().y() - next.y()) * 1080) >= 7) {
                     if (current.size() == 4096) {
                         current.removeFirst();
                     }
@@ -173,6 +182,10 @@ final class MapSession {
             } else if (!waitForL1Up && next.l1()) {
                 pinned = true;
             }
+        }
+        if (openRequested && state != null && state.owned() && !next.l1() && !next.l3()) {
+            pinned = true;
+            openRequested = false;
         }
         frame = next;
         lastFrame = now;
@@ -196,6 +209,19 @@ final class MapSession {
                 || !map.key().equals(frame.nativeState().key())) {
             return;
         }
+        put(map);
+    }
+
+    synchronized void cacheTile(RegionMap map) {
+        if (frame == null || frame.nativeState() == null || !frame.nativeState().owned()) return;
+        RegionMap.Key active = frame.nativeState().key();
+        if (active.session().equals(map.key().session()) && active.revision().equals(map.key().revision())
+                && !active.area().equals(map.key().area()) && map.world() != null) {
+            put(map);
+        }
+    }
+
+    private void put(RegionMap map) {
         maps.keySet().removeIf(key -> key.area().equals(map.key().area()) && !key.equals(map.key()));
         maps.put(map.key(), map);
         while (maps.size() > MAP_CACHE_SIZE) {
@@ -207,6 +233,24 @@ final class MapSession {
         return maps.get(key);
     }
 
+    synchronized List<RegionMap> atlas() {
+        if (frame == null || frame.nativeState() == null || !frame.nativeState().owned()) return List.of();
+        return maps.values().stream().filter(map -> map.world() != null
+                        && map.key().revision().equals(frame.nativeState().key().revision()))
+                .collect(Collectors.toUnmodifiableList());
+    }
+
+    synchronized List<TrailPoint> recent(RegionMap.Key key, long now) {
+        var result = new java.util.ArrayList<TrailPoint>();
+        var points = current.descendingIterator();
+        while (points.hasNext() && result.size() < 128) {
+            TrailPoint sample = points.next();
+            if (sample.strength(now) <= 0) break;
+            if (sample.key().equals(key)) result.add(sample);
+        }
+        return result;
+    }
+
     synchronized List<TrailPoint> trail(RegionMap.Key key, boolean lastLife) {
         return (lastLife ? previous : current).stream().filter(point -> point.key().equals(key))
                 .collect(Collectors.toUnmodifiableList());
@@ -216,7 +260,16 @@ final class MapSession {
         return previous.stream().anyMatch(point -> point.key().equals(key));
     }
 
+    synchronized void requestOpen() {
+        openRequested = true;
+    }
+
+    synchronized boolean waitingToOpen() {
+        return openRequested;
+    }
+
     synchronized void unpin() {
+        openRequested = false;
         pinned = false;
         waitForL1Up = frame != null && frame.l1();
     }

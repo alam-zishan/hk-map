@@ -33,7 +33,7 @@ const (
 	prefix          = "HKMAP/2\t" + gameHeader
 	maxCaptureBytes = 1024 * 1024
 	captureChunk    = 384
-	imageCacheSize  = 5
+	imageCacheSize  = 14
 	areaZoneLimit   = 256 // This registry is for discovery logs only.
 )
 
@@ -95,18 +95,28 @@ func parsePosition(line string) (position, bool) {
 	return position{fields[2], fx, fy}, true
 }
 
+// Field order from GameMap, matching the slot table in capture-region.c.
+var tileNames = [...]string{"", "Ancient_Basin", "City_of_Tears", "Howling_Cliffs",
+	"Forgotten_Crossroads", "Crystal_Peak", "Deepnest", "Fog_Canyon", "Fungal_Wastes",
+	"Greenpath", "Kingdoms_Edge", "Queens_Gardens", "Resting_Grounds", "Dirtmouth", "Royal_Waterways"}
+
 type mapSnapshot struct {
-	frame   uint32
-	room    string
-	area    string
-	profile uint32
-	version uint32
-	owned   bool
-	u       string
-	v       string
-	zone    uint32
-	root    uint32
-	epoch   uint32
+	tile      uint32
+	placement rect
+	obs       observation
+	life      uint32
+	shade     string
+	frame     uint32
+	room      string
+	area      string
+	profile   uint32
+	version   uint32
+	owned     bool
+	u         string
+	v         string
+	zone      uint32
+	root      uint32
+	epoch     uint32
 }
 
 func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
@@ -115,7 +125,7 @@ func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
 }
 
 func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
-	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
+	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11 && len(fields) != 34) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
 		(fields[5] != "0" && fields[5] != "1") {
 		return mapSnapshot{}, false
 	}
@@ -135,7 +145,28 @@ func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
 		}
 		snapshot.zone, snapshot.root = zone, root
 	}
-	if len(fields) == 11 {
+	if len(fields) == 34 {
+		snapshot.tile, ok = hexWord(fields[25])
+		if !ok || snapshot.tile > imageCacheSize {
+			return mapSnapshot{}, false
+		}
+		if snapshot.tile != 0 {
+			var v [6]float64
+			for i, word := range fields[26:32] {
+				w, ok := hexWord(word)
+				if !ok {
+					return mapSnapshot{}, false
+				}
+				v[i] = float64(math.Float32frombits(w))
+			}
+			snapshot.placement = worldRect(v[0], v[1], v[2], v[3], v[4], v[5])
+		}
+		snapshot.obs, ok = parseObservation(fields[11:])
+		if !ok {
+			return mapSnapshot{}, false
+		}
+	}
+	if len(fields) >= 11 {
 		epoch, validEpoch := hexWord(fields[10])
 		if !validEpoch {
 			return mapSnapshot{}, false
@@ -175,7 +206,7 @@ func (receiver *captureReceiver) update(line string) (guestUpdate, bool) {
 	if fields := logFields(line, "HKMAP-CAPTURE/1 "); len(fields) != 0 {
 		snapshot, ok := parseMapSnapshot(fields)
 		previous := receiver.snapshot
-		if snapshot.frame < previous.frame || !snapshot.sameOwnedMap(previous) {
+		if snapshot.frame < previous.frame || snapshot.tile != previous.tile || !snapshot.sameOwnedMap(previous) {
 			receiver.image = nil
 		}
 		receiver.snapshot = snapshot
@@ -272,7 +303,7 @@ func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
 	defer listener.Close()
 	cancelClose := context.AfterFunc(ctx, func() { listener.Close() })
 	defer cancelClose()
-	var buffer [220]byte
+	var buffer [512]byte
 	for {
 		length, source, err := listener.ReadFrom(buffer[:])
 		if err != nil {
@@ -502,6 +533,15 @@ func (snapshot mapSnapshot) key() regionKey {
 	return regionKey{snapshot.area, snapshot.version, snapshot.identity()}
 }
 
+func sendTile(output io.Writer, session string, tile cachedImage, w rect) error {
+	if _, err := fmt.Fprintf(output, "HKMAP/TILE\t%s%s\t%s\t%x\t%d\t0\t0\t%g\t%g\t%g\t%g\n",
+		gameHeader, session, tile.key.area, tile.key.version, len(tile.png), w.left, w.top, w.right, w.bottom); err != nil {
+		return err
+	}
+	_, err := output.Write(tile.png)
+	return err
+}
+
 type cachedImage struct {
 	key regionKey
 	png []byte
@@ -541,10 +581,244 @@ func (cache *imageCache) put(key regionKey, image []byte) {
 	*cache = append(*cache, cachedImage{key, image})
 }
 
+// Coordinates are in the game's map units until projected into a PNG.
+// Room rectangles come only from active sprites in PlayerData.scenesMapped.
+type rect struct{ left, top, right, bottom float64 }
+
+func (r rect) contains(x, y float64) bool {
+	return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+}
+
+type observation struct {
+	world, bounds rect
+	room, shade   string
+	sx, sy        float64
+	dead, limited bool
+}
+
+func worldRect(u, y, dx, dy, ax, ay float64) rect {
+	if !(dx >= .001 && dx <= 10 && dy >= .001 && dy <= 10 && math.Abs(ax) < 100 && math.Abs(ay) < 100 &&
+		math.Abs(u) < 10 && math.Abs(y) < 10) {
+		return rect{}
+	}
+	return rect{ax - u/dx, -ay - (1-y)/dy, ax + (1-u)/dx, -ay + y/dy}
+}
+
+func parseObservation(fields []string) (observation, bool) {
+	var words [14]uint32
+	var v [14]float64
+	for i := range words {
+		w, ok := hexWord(fields[i])
+		if !ok {
+			return observation{}, false
+		}
+		words[i] = w
+		v[i] = float64(math.Float32frombits(w))
+		if !(math.Abs(v[i]) <= 10000) {
+			return observation{}, false
+		}
+	}
+	o := observation{dead: words[10] == 0, limited: words[11] == 1, shade: fields[21]}
+	if !validMapName(o.shade) {
+		o.shade = ""
+	}
+	if !o.limited {
+		o.shade = ""
+	}
+	u, y, dx, dy, ax, ay := v[0], v[1], v[2], v[3], v[4], v[5]
+	if dx == 0 && dy == 0 {
+		return o, true
+	} // awaiting a capture
+	if dx < .001 || dy < .001 || dx > 10 || dy > 10 {
+		return observation{}, false
+	}
+	o.world = worldRect(u, y, dx, dy, ax, ay)
+	o.sx, o.sy = u+(v[12]-ax)*dx, 1-y-(v[13]-ay)*dy
+	if validMapName(fields[22]) && v[8] > 0 && v[9] > 0 {
+		x, y := u+v[6]*dx, 1-y-v[7]*dy
+		o.bounds = rect{max(0, x-v[8]*dx), max(0, y-v[9]*dy), min(1, x+v[8]*dx), min(1, y+v[9]*dy)}
+		if o.bounds.left < o.bounds.right && o.bounds.top < o.bounds.bottom {
+			o.room = fields[22]
+		}
+	}
+	return o, true
+}
+
+type crossing struct {
+	Profile, Root uint32
+	From, To      string
+}
+
+// A recorded crossing is evidence only in the direction walked. Exclude
+// interiors, long jumps (including respawns), missing samples and stale state.
+func walked(a, b mapSnapshot) (crossing, bool) {
+	if !a.sameOwnedMap(b) || a.root == 0 || a.room == b.room || b.frame <= a.frame || b.frame-a.frame > 8 ||
+		a.u == "-" || b.u == "-" || a.obs.dead || b.obs.dead || a.obs.shade != b.obs.shade ||
+		strings.HasPrefix(a.room, "Room_") || strings.HasPrefix(b.room, "Room_") {
+		return crossing{}, false
+	}
+	x, _ := strconv.ParseFloat(a.u, 64)
+	y, _ := strconv.ParseFloat(a.v, 64)
+	u, _ := strconv.ParseFloat(b.u, 64)
+	v, _ := strconv.ParseFloat(b.v, 64)
+	if math.Hypot((u-x)*1920, (v-y)*1080) > 72 {
+		return crossing{}, false
+	}
+	return crossing{a.profile, a.root, a.room, b.room}, true
+}
+
+// Compact, optional, local record of previous crossings. No PNGs or saves.
+func learn(input io.Reader, output io.Writer) error {
+	scanner := bufio.NewScanner(input)
+	seen := map[crossing]bool{}
+	var prev mapSnapshot
+	for scanner.Scan() {
+		fields := logFields(scanner.Text(), "HKMAP-CAPTURE/1 ")
+		if len(fields) == 0 {
+			continue
+		}
+		next, ok := parseMapSnapshot(fields)
+		if !ok {
+			prev = mapSnapshot{}
+			continue
+		}
+		if edge, ok := walked(prev, next); ok && !seen[edge] {
+			seen[edge] = true
+			if _, err := output.Write(append([]byte{byte(edge.Profile), byte(edge.Root), byte(len(edge.From)), byte(len(edge.To))}, edge.From+edge.To...)); err != nil {
+				return err
+			}
+		}
+		prev = next
+	}
+	return scanner.Err()
+}
+
+func loadWalks(path string) []crossing {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		log.Print(err)
+		return nil
+	}
+	defer f.Close()
+	var result []crossing
+	for len(result) < 4096 {
+		var h [4]byte
+		if _, err := io.ReadFull(f, h[:]); err == io.EOF {
+			return result
+		} else if err != nil {
+			return nil
+		}
+		size := int(h[2])
+		buf := make([]byte, size+int(h[3]))
+		if _, err := io.ReadFull(f, buf); err != nil {
+			return nil
+		}
+		edge := crossing{uint32(h[0]), uint32(h[1]), string(buf[:size]), string(buf[size:])}
+		if !validMapName(edge.From) || !validMapName(edge.To) || edge.From == edge.To {
+			return nil
+		}
+		result = append(result, edge)
+	}
+	return result
+}
+
+type layout struct {
+	version uint32
+	world   rect
+	rooms   map[string]rect
+	dirty   bool
+}
+
+type atlas struct {
+	areas map[areaIdentity]*layout
+	paths map[crossing]bool
+	life  uint32
+	dying bool
+}
+
+func newAtlas(seed []crossing) *atlas {
+	a := &atlas{areas: make(map[areaIdentity]*layout), paths: make(map[crossing]bool)}
+	for _, edge := range seed {
+		a.paths[edge] = true
+	}
+	return a
+}
+
+func (a *atlas) update(prev, next mapSnapshot) {
+	if next.obs.dead {
+		a.dying = true
+	} else if a.dying {
+		a.life++
+		a.dying = false
+	}
+	if !next.owned || next.obs.world == (rect{}) {
+		return
+	}
+	id := next.identity()
+	area := a.areas[id]
+	if area == nil || area.world != next.obs.world || area.version != next.version {
+		area = &layout{world: next.obs.world, rooms: make(map[string]rect), dirty: true, version: next.version}
+		a.areas[id] = area
+	}
+	if name := next.obs.room; name != "" && area.rooms[name] != next.obs.bounds && len(area.rooms) < 256 {
+		area.rooms[name] = next.obs.bounds
+		area.dirty = true
+	}
+	if edge, ok := walked(prev, next); ok && !a.paths[edge] && len(a.paths) < 4096 {
+		a.paths[edge] = true
+		area.dirty = true
+	}
+}
+
+func (a *atlas) shade(s mapSnapshot) string {
+	o := s.obs
+	area := a.areas[s.identity()]
+	if s.owned && !o.dead && o.limited && o.shade != "" && area != nil && area.version == s.version &&
+		area.world == o.world && area.rooms[o.shade] != (rect{}) && area.rooms[o.shade].contains(o.sx, o.sy) {
+		return fmt.Sprintf("%s\t%.7f\t%.7f", o.shade, o.sx, o.sy)
+	}
+	return "-\t-\t-"
+}
+
+func (a *atlas) send(output io.Writer, session string, s mapSnapshot, force bool) error {
+	area := a.areas[s.identity()]
+	if area == nil || area.version != s.version || (!force && !area.dirty) {
+		return nil
+	}
+	var body bytes.Buffer
+	for room, r := range area.rooms {
+		fmt.Fprintf(&body, "%s\t%g\t%g\t%g\t%g\n", room, r.left, r.top, r.right, r.bottom)
+	}
+	count := 0
+	for e := range a.paths {
+		if e.Profile == s.profile && e.Root == s.root && area.rooms[e.From] != (rect{}) && area.rooms[e.To] != (rect{}) && count < 1024 {
+			fmt.Fprintf(&body, "%s\t%s\n", e.From, e.To)
+			count++
+		}
+	}
+	w := area.world
+	if _, err := fmt.Fprintf(output, "HKMAP/LAYOUT\t%s%s\t%s\t%x\t0\t%d\t%d\t%g\t%g\t%g\t%g\n",
+		gameHeader, session, s.area, s.version, len(area.rooms), count, w.left, w.top, w.right, w.bottom); err != nil {
+		return err
+	}
+	if _, err := body.WriteTo(output); err != nil {
+		return err
+	}
+	log.Printf("Layout %s revision %x: %d mapped rooms, %d crossings, shade=%s", s.area, s.version, len(area.rooms), count, a.shade(s))
+	area.dirty = false
+	return nil
+}
+
 func sendSnapshot(output io.Writer, session string, mapState mapSnapshot, buttons buttons) error {
-	_, err := fmt.Fprintf(output, "HKMAP/3\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t0\t-\t-\t-\n",
+	if mapState.shade == "" {
+		mapState.shade = "-\t-\t-"
+	}
+	_, err := fmt.Fprintf(output, "HKMAP/3\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t%d\t%s\n",
 		gameHeader, mapState.area, mapState.room, mapState.u, mapState.v, flag(buttons.l1), flag(buttons.l3),
-		session, mapState.version, flag(mapState.owned))
+		session, mapState.version, flag(mapState.owned), mapState.life, mapState.shade)
 	return err
 }
 
@@ -561,7 +835,15 @@ func sendImage(output io.Writer, session string, key regionKey, image []byte) er
 }
 
 func main() {
-	log.Print("HK Map relay started")
+	if len(os.Args) == 2 && os.Args[1] == "--learn" {
+		if err := learn(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	seed := loadWalks(os.Getenv("HK_MAP_WALKS"))
+	atlas := newAtlas(seed)
+	log.Printf("HK Map relay started with %d recorded crossings", len(seed))
 	debugRelay := os.Getenv("HK_MAP_RELAY_DEBUG") == "1"
 	controller := make(chan buttons, 16)
 	go watchController(controller)
@@ -584,11 +866,14 @@ func main() {
 	var client net.Conn
 	var session string
 	var sent regionKey
+	sentTiles := make(map[areaIdentity]regionKey)
+	var pinnedSession string
 	images := make(imageCache, 0, imageCacheSize)
 	areaZones := make(map[areaZone]struct{})
 	var missingSince time.Time
 	for {
 		var newImage []byte
+		var source mapSnapshot
 		select {
 		case <-ctx.Done():
 			<-logReaderDone
@@ -601,6 +886,7 @@ func main() {
 		case update := <-fileImages:
 			if snapshot.sameOwnedMap(*update.snapshot) {
 				newImage = update.image
+				source = *update.snapshot
 			}
 		case update := <-updates:
 			now := time.Now()
@@ -630,6 +916,7 @@ func main() {
 					continue
 				}
 				newImage = update.image
+				source = *update.snapshot
 			} else {
 				next := *update.snapshot
 				if next.frame < snapshot.frame || !next.sameOwnedMap(snapshot) {
@@ -640,6 +927,8 @@ func main() {
 					clear(images)
 					images = images[:0]
 					clear(areaZones)
+					clear(sentTiles)
+					atlas = newAtlas(seed)
 					missingSince = time.Time{}
 					sent = regionKey{}
 				}
@@ -670,15 +959,31 @@ func main() {
 				} else {
 					missingSince = time.Time{}
 				}
+				previous := snapshot
+				if now.Sub(lastSnapshot) > 1500*time.Millisecond {
+					previous = mapSnapshot{}
+				}
+				atlas.update(previous, next)
 				snapshot, lastSnapshot = next, now
 				newImage = update.image
+				source = *update.snapshot
 			}
 		}
 		if newImage != nil {
-			key := snapshot.key()
+			key := source.key()
+			if source.tile != 0 {
+				if source.placement == (rect{}) {
+					continue
+				}
+				key.area = tileNames[source.tile]
+				key.identity = areaIdentity{root: 0x78 + source.tile*8}
+				atlas.areas[key.identity] = &layout{world: source.placement, version: key.version, rooms: make(map[string]rect)}
+			} else {
+				sent = regionKey{}
+			}
 			images.put(key, newImage)
-			sent = regionKey{}
-			log.Printf("Received %s map revision %x (%d bytes)", key.area, key.version, len(newImage))
+			delete(sentTiles, key.identity)
+			log.Printf("Received %s map revision %x (%d bytes) root=%#x", key.area, key.version, len(newImage), key.identity.root)
 		}
 		now := time.Now()
 		regional := session != ""
@@ -702,19 +1007,48 @@ func main() {
 				continue
 			}
 			client = connection
+			clear(sentTiles)
 			sent = regionKey{}
 			log.Print("Connected to HK Map")
 		}
 		client.SetWriteDeadline(now.Add(150 * time.Millisecond))
 		var err error
 		if regional {
-			err = sendSnapshot(client, session, snapshot, state)
+			snapshot.life = atlas.life
+			snapshot.shade = atlas.shade(snapshot)
+			if os.Getenv("HK_MAP_PIN") == "1" && snapshot.owned && pinnedSession != session && !state.l1 && !state.l3 {
+				err = sendSnapshot(client, session, snapshot, buttons{l1: true})
+				if err == nil {
+					err = sendSnapshot(client, session, snapshot, buttons{l1: true, l3: true})
+				}
+				if err == nil {
+					pinnedSession = session
+				}
+			}
+			if err == nil {
+				err = sendSnapshot(client, session, snapshot, state)
+			}
 			key := snapshot.key()
 			image := images.get(key)
-			if err == nil && snapshot.owned && key != sent && image != nil {
+			force := key != sent
+			if err == nil && snapshot.owned && force && image != nil {
 				err = sendImage(client, session, key, image)
 				if err == nil {
 					sent = key
+				}
+			}
+			if err == nil && snapshot.owned && image != nil {
+				err = atlas.send(client, session, snapshot, force)
+				sentTiles[key.identity] = key
+				// At most one extra PNG per position, including after reconnect.
+				for _, tile := range images {
+					k := tile.key
+					area := atlas.areas[k.identity]
+					if err == nil && k.version == key.version && k != sentTiles[k.identity] && area != nil && area.version == k.version {
+						err = sendTile(client, session, tile, area.world)
+						sentTiles[k.identity] = k
+						break
+					}
 				}
 			}
 		} else {

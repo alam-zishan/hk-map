@@ -1,5 +1,12 @@
 # HK Map
 
+## Current features
+
+Read [FEATURES.md](FEATURES.md) before editing. Update it in the same change every time you edit this project.
+Keep behavior, limits, test evidence, relevant design notes and source links with symbols and line numbers current.
+For maintenance changes, record the check performed. Separate device observations, automated tests and plans.
+Keep game images, raw logs, route imports and saves out of Git.
+
 ## Device setup
 
 Follow [agent-setup.md](agent-setup.md) to set up and verify HK Map on an AYN Thor over ADB.

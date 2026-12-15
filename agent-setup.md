@@ -29,6 +29,21 @@ The tested Eden build is `1f6734c` under package `dev.eden.eden_emulator`.
 Verify the Eden build in its UI or startup log if the package output does not show its revision.
 Long-press Hollow Knight in the Eden library and open **Info** to check the title and Program ID.
 The supported game release is Hollow Knight for Switch `1.3.2.9` with Program ID `0100633007D48000`.
+
+In Hollow Knight's per-game settings, open **Graphics** and scroll to **Advanced**.
+Set **GPU Mode** to **Accurate**.
+Launch Hollow Knight again to apply the setting.
+On the tested Eden build, **Balanced** can shift captured pixels across image edges, which separates labels from their rooms.
+Keep this setting local to Hollow Knight.
+
+Check the most recent GPU accuracy entry after launching Hollow Knight.
+Eden logs **Accurate** as `High`.
+
+```sh
+adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
+  grep -F 'Renderer.gpu_accuracy:' | tail -n 1 | grep -F 'Renderer.gpu_accuracy: High'
+```
+
 Use the log from a normal launch of this copy of Hollow Knight to check which executables Eden loaded.
 If you need a fresh log, launch the game and exit through Eden before installing the add-on.
 
@@ -58,6 +73,13 @@ Check for `build/hk-map-debug.apk`, `build/hk-map-relay`, and the four `.ips` fi
 Keep the local signing key so future APK builds can update this app in place.
 If the Thor has a copy signed with another key, report the APK install error and keep its existing app and settings.
 
+### Separate install for an existing signing key
+
+When the installed HK Map uses a different signing key, keep it and build Atlas side by side with `HK_MAP_PACKAGE=dev.hkmap.atlas sh build.sh`.
+Use this same package override for future updates to that install.
+Open it with `adb -s "$SERIAL" shell am start -n dev.hkmap.atlas/dev.hkmap.companion.SetupActivity`.
+Run one map service at a time because both use port 42681.
+
 ## 3. Back up and install
 
 Close Hollow Knight through Eden.
@@ -85,7 +107,7 @@ If this folder has extra files from an earlier install, compare them to the back
 adb -s "$SERIAL" shell am start -n dev.hkmap.companion/.SetupActivity
 ```
 
-Turn on **Enable bottom-screen map** and select **Open on bottom screen**.
+Open **HK Map Atlas**. Turn on **Enable bottom-screen map** and select **Open on bottom screen**.
 If Android asks for **Display over other apps**, allow it for HK Map and select **Open on bottom screen** again.
 Use the device or an authorized scrcpy session for these screens.
 If only the owner can accept a prompt, tell them which prompt is shown and resume when it is accepted.
@@ -102,11 +124,31 @@ adb -s "$SERIAL" shell cat /data/local/tmp/hk-map-relay.log
 
 Launch Hollow Knight in Eden and load the owner's chosen save.
 For this test, use Ancient Basin or Royal Waterways with the area map owned and Wayward Compass equipped.
-Hold L1 and click L3, then release L1.
+The first owned area pins automatically after **Open on bottom screen**. Resume Eden if it shows a play button.
+If the Thor task panel covers the map, dismiss it. If the map is already pinned, L3 will unpin it.
+To pin again, hold L1 and click L3, then release L1.
 Verify that gameplay stays on the upper display and that the area map stays on the lower display.
+When Forgotten Crossroads is available, check that the Greenpath label is on the left and that both Resting Grounds labels stay with their arrows.
 Move on safe ground and check that the Knight marker follows the player.
 Click L3 again and check that the lower display returns to what was there before.
 Restart the relay after a Thor reboot.
+
+### Check the atlas
+
+Use [the capture checklist](FEATURES.md#how-to-verify-capture) with the log path used at launch.
+The default command above writes `hk-map-relay.log`. The side-by-side Thor test used `hk-map-atlas.log`.
+Tap **World**, check the labels at overview and when zoomed, then tap **Return**.
+Verify the gold guide by tapping a known connected room. If a Shade is active in the area, tap **Route to Shade**.
+
+To reuse local observations from a matching save, optionally run these commands before starting the relay.
+
+```sh
+go run tools/live/relay.go --learn < build/eden.log > build/walks.bin
+adb -s "$SERIAL" push build/walks.bin /data/local/tmp/walks.bin
+```
+
+Add `HK_MAP_WALKS=/data/local/tmp/walks.bin` before `nohup` in the relay start command for that save.
+The binary stores directed room pairs for a specific save slot. Discard it when that slot is reused.
 
 ## 5. Report or roll back
 

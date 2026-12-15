@@ -109,7 +109,7 @@ position_capture_state:
 #ifdef HK_MAP_CAPTURE_VISUALS
     movz w9, #0x4d32
 #elif defined(HK_MAP_CAPTURE_COMPASS)
-    movz w9, #0x4d36
+    movz w9, #0x4d37
 #else
     movz w9, #0x4d31
 #endif
@@ -132,6 +132,9 @@ position_capture_state:
     ldr x1, [sp]
     ldr w2, [sp, #120]
     .word 0xa7000085 // Resolve the native Quick Map selection headlessly.
+    ldr x0, [sp, #128]
+    ldr x1, [sp]
+    .word 0xa7000089 // Choose the next owned area after the current capture.
     ldr x4, [sp, #128]
 #endif
     ldp s0, s1, [sp, #24]
@@ -301,6 +304,58 @@ bench_changed:
 #include "guard-probe.S"
 #else
 #include "capture.S"
+#endif
+
+#ifdef HK_MAP_CAPTURE_COMPASS
+// SDK sampler helpers. Stack slots belong to capture_state.
+.org 0x748
+    stp x0, x1, [sp]
+    stp x2, x3, [sp, #16]
+    str x30, [sp, #32]
+    mov x5, xzr
+    .word 0xa7000087 // Project live position.
+    str x0, [sp, #40]
+    ldp x0, x1, [sp]
+    ldp x2, x3, [sp, #16]
+    add x4, sp, #64
+    ldr x7, [sp, #192]
+    ldr x5, [x7, #HK_MAP_SCAN_ROOM - HK_MAP_ACTIVE]
+    cbz x5, scan_done
+    fmov s0, wzr
+    fmov s1, wzr
+    .word 0xa7000088 // Project one scene from scenesMapped.
+scan_done:
+    ldp x30, x0, [sp, #32]
+    ret
+
+.org 0x790
+    add x11, sp, #120
+    mov w15, #2
+scan_name:
+    ldr x9, [x11], #8
+    cbz x9, scan_absent
+    ldr w10, [x9, #16]
+    sub w8, w10, #1
+    cmp w8, #47
+    b.hi scan_absent
+    add x9, x9, #20
+scan_copy:
+    ldrh w8, [x9], #2
+    strb w8, [x12], #1
+    subs w10, w10, #1
+    b.ne scan_copy
+    b scan_next
+scan_absent:
+    mov w8, #45
+    strb w8, [x12], #1
+scan_next:
+    mov w8, #32
+    strb w8, [x12], #1
+    subs w15, w15, #1
+    b.ne scan_name
+    mov w8, #10
+    sturb w8, [x12, #-1]
+    ret
 #endif
 
 // This section is for the builder. Eden only loads the .text instructions.

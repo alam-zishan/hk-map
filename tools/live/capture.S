@@ -207,9 +207,11 @@ capture_queue_empty:
     ldr x24, [x8]
     cbz x24, capture_return
 
+#ifndef HK_MAP_CAPTURE_COMPASS
     adr x0, capture_started
     mov x1, #19
     .word 0xa7000022 // Debug output
+#endif
 #ifndef HK_MAP_CAPTURE_LOOKUP
 #ifdef HK_MAP_CAPTURE_COMPASS
     mov x0, x28
@@ -645,6 +647,9 @@ capture_revision:
     ldr w9, [x9, #0x1c] // List<string>._version
     orr x9, x9, x8, lsl #32
 #ifdef HK_MAP_CAPTURE_COMPASS
+    ldr w8, [x12, #HK_MAP_PREFETCH - HK_MAP_ACTIVE]
+    cmp w8, #0
+    csel w11, w8, w11, ne
     orr x9, x9, x11, lsl #56
 #endif
     ret
@@ -673,8 +678,10 @@ capture_signature:
     .byte 137, 80, 78, 71, 13, 10, 26, 10
 capture_prefix:
     .ascii "\nHKMAP-PNG/1 "
+#ifndef HK_MAP_CAPTURE_COMPASS
 capture_started:
     .ascii "\nHKMAP-CAP/1 start\n"
+#endif
 #ifdef HK_MAP_CAPTURE_TRACE
 capture_camera_ready:
     .ascii "\nHKMAP-CAP/1 camera\n"

@@ -10,7 +10,12 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.stream.Collectors;
 
-record RegionMap(Key key, byte[] picture, Map<String, Bounds> rooms, Map<String, List<String>> passages) {
+record RegionMap(Key key, byte[] picture, Map<String, Bounds> rooms, Map<String, List<String>> passages,
+                 Bounds world) {
+    RegionMap(Key key, byte[] picture, Map<String, Bounds> rooms, Map<String, List<String>> passages) {
+        this(key, picture, rooms, passages, null);
+    }
+
     record Key(String session, String area, String revision) {}
 
     record Point(double x, double y) {
@@ -31,6 +36,20 @@ record RegionMap(Key key, byte[] picture, Map<String, Bounds> rooms, Map<String,
                 throw new IllegalArgumentException("Empty map room bounds");
             }
             return bounds;
+        }
+
+        static Bounds world(String[] fields) {
+            Bounds b = new Bounds(Double.parseDouble(fields[9]), Double.parseDouble(fields[10]),
+                    Double.parseDouble(fields[11]), Double.parseDouble(fields[12]));
+            if (!(b.left >= -1000 && b.top >= -1000 && b.right <= 1000 && b.bottom <= 1000
+                    && b.right - b.left >= 0.01 && b.bottom - b.top >= 0.01)) {
+                throw new IllegalArgumentException("Invalid atlas placement");
+            }
+            return b;
+        }
+
+        Point at(Point point) {
+            return new Point(left + point.x * (right - left), top + point.y * (bottom - top));
         }
 
         boolean contains(Point point) {

@@ -75,10 +75,13 @@ public final class MapTest {
             }
         }
         testRegionalMap();
+        testAtlas();
+        testWorldInk();
+        testRoomGuide();
         testViewportGestures();
         testMapPresets();
         testImageTransport();
-        System.out.println("Pin, area labels, viewport presets, image transport, routes, and life history passed.");
+        System.out.println("Pin, gestures, transport, atlas, fading dots, directed routes and life history passed.");
     }
 
     private static void testMapPresets() {
@@ -183,6 +186,78 @@ public final class MapTest {
         expectRejected(regionalLine("Save1", "A", "-", "-", 1, true, 4, "B\t-\t-"));
     }
 
+    private static void testAtlas() {
+        MapSession session = new MapSession();
+        MapSession.Frame live = regional("Save1", "A", "0.2", "0.3", 1, true, 0, "-\t-\t-");
+        RegionMap.Key key = live.nativeState().key();
+        session.requestOpen();
+        require(session.waitingToOpen(), "An explicit open survives a paused game");
+        session.receive(live, 0);
+        require(session.visibleMap(0).pinned() && !session.waitingToOpen(), "Open pins without a controller chord");
+        session.unpin();
+        session.receive(live, 1);
+        require(session.visibleMap(1) == null, "Unpin stays unpinned");
+        session.requestOpen();
+        session.receive(live, 2);
+        require(session.visibleMap(2).pinned(), "Reopen on an existing connection");
+        RegionMap.Bounds world = new RegionMap.Bounds(-4, -2, 4, 2);
+        RegionMap map = new RegionMap(key, new byte[0], Map.of("A", RegionMap.Bounds.FULL), Map.of(), world);
+        session.cache(map);
+        for (int i = 1; i < 14; i++) {
+            session.cacheTile(new RegionMap(new RegionMap.Key("Save1", "Map" + i, "1"),
+                    new byte[0], Map.of(), Map.of(), world));
+        }
+        session.cacheTile(new RegionMap(new RegionMap.Key("Save2", "Wrong", "1"),
+                new byte[0], Map.of(), Map.of(), world));
+        session.cacheTile(new RegionMap(new RegionMap.Key("Save1", "Wrong", "2"),
+                new byte[0], Map.of(), Map.of(), world));
+        require(session.atlas().size() == 14 && session.region(key) == map, "Keep all owned maps without mixing saves");
+        require(world.at(new RegionMap.Point(.5, .5)).equals(new RegionMap.Point(0, 0)), "Atlas placement");
+        session.receive(live, 10);
+        session.receive(live, 20);
+        session.receive(regional("Save1", "A", "0.2001", "0.3", 1, true, 0, "-\t-\t-"), 30);
+        require(session.recent(key, 30).size() == 1, "Standing still never stacks dots");
+        require(session.recent(key, 30).get(0).strength(10 + MapSession.TRAIL_AGE / 2) == .5, "Dots fade by time");
+        require(session.recent(key, 10 + MapSession.TRAIL_AGE).isEmpty(), "Dots disappear even while still");
+        session.receive(regional("Save1", "A", "-", "-", 2, true, 0, "-\t-\t-"), 40);
+        require(session.atlas().isEmpty(), "A bench revision hides older tiles");
+    }
+
+    private static void testWorldInk() {
+        AtlasInk ink = new AtlasInk(320 * 128);
+        // A room, a detached pin, white letters on a shadow and an arrow.
+        for (int y = 24; y < 90; y++) {
+            java.util.Arrays.fill(ink.pixels, y * 320 + 100, y * 320 + 240, 0xd9372f38);
+            ink.pixels[y * 320 + 50] = 0xffffffff;
+            ink.pixels[y * 320 + 51] = 0x10000000;
+        }
+        for (int y = 30; y < 46; y++) {
+            java.util.Arrays.fill(ink.pixels, y * 320 + 260, y * 320 + 276, 0xff262d31);
+        }
+        java.util.Arrays.fill(ink.pixels, 45 * 320 + 6, 45 * 320 + 48, 0xffffffff);
+        require(ink.clean(320, 128).equals(new AtlasInk.Crop(100, 24, 276, 90)), "Keep only art and pins");
+        require(ink.pixels[45 * 320 + 50] == 0 && ink.pixels[45 * 320 + 51] == 0
+                && ink.pixels[45 * 320 + 9] == 0, "World removes detached labels and arrows");
+        java.util.Arrays.fill(ink.pixels, 0);
+        require(ink.clean(320, 128) == null, "Do not fabricate a tile from empty artwork");
+    }
+
+    private static void testRoomGuide() {
+        RegionMap.Bounds a = new RegionMap.Bounds(.1, .1, .5, .9);
+        RegionMap.Bounds b = new RegionMap.Bounds(.5, .1, .9, .9);
+        RegionMap region = new RegionMap(new RegionMap.Key("Test", "Peak", "1"), new byte[0],
+                Map.of("a", a, "b", b), Map.of("a", List.of("b")));
+        RoomGuide g = new RoomGuide(320, 200, (x, y) -> y < 50 || x < 110 ? 0xff333344 : 0);
+        RegionMap.Point from = new RegionMap.Point(.2, .7), to = new RegionMap.Point(.83, .17);
+        List<RegionMap.Point> line = g.line(region, List.of("a", "b"), from, to);
+        require(line.get(0).equals(from) && line.get(line.size() - 1).equals(to),
+                "A route connects the Knight to the actual target");
+        require(line.stream().anyMatch(point -> point.x() == .5 && point.y() < .25),
+                "A tall shaft joins the upper passage instead of cutting across the empty middle");
+        require(g.line(region, List.of(), from, to).isEmpty(), "Unknown crossings never get a guide");
+        require(g.line(region, List.of("b"), to, to).get(1).equals(to), "The target can be in this room");
+    }
+
     private static void testImageTransport() throws Exception {
         MapSession session = new MapSession();
         byte[] png = Base64.getDecoder().decode(
@@ -202,6 +277,14 @@ public final class MapTest {
             require(session.region(key).routes("A", "B").equals(List.of(List.of("A", "B"))),
                     "An image message preserves directed passages");
             waitFor(() -> !session.trail(key, false).isEmpty(), "An image message preserves the next frame boundary");
+            String prefix = "HKMAP/" + "LAYOUT\t" + MapSession.PROGRAM_ID + "\t" + MapSession.BUILD_ID;
+            output.write((prefix + "\tSave1\tCrossroads\t1\t0\t2\t1\t-4\t-2\t4\t2\n" + rooms + "B\tA\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            output.write((prefix.replace("LAYOUT", "TILE") + "\tSave1\tPeak\t1\t" + png.length
+                    + "\t0\t0\t4\t-2\t12\t2\n").getBytes(StandardCharsets.US_ASCII));
+            output.write(png);
+            waitFor(() -> session.atlas().size() == 2, "A background tile is placed without switching the active room");
+            require(session.region(key).routes("B", "A").size() == 1, "Live layout replaces demo graph");
             output.write((header + rooms + "A\tDark\n").getBytes(StandardCharsets.US_ASCII));
             waitFor(() -> session.latestFrame(System.nanoTime()) == null, "A passage into a dark room is rejected");
         }
