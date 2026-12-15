@@ -87,3 +87,9 @@ Values can lag behind play until the next save. Missing data stays unknown. One 
 [CharmInk.draw](src/dev/hkmap/companion/CharmInk.java#L117) draws original enamel miniatures in a transparent 64 × 64 square. [Eight settings](src/dev/hkmap/companion/CharmInk.java#L21), [twelve gem colors](src/dev/hkmap/companion/CharmInk.java#L35) and [hand-drawn symbols](src/dev/hkmap/companion/CharmInk.java#L166) cover the 40 slots, six alternate forms and two labels for uncertain forms. The caller controls size and dimming. Unknown names return false without drawing.
 
 **Checks.** Compiled against Android 35. [CharmInkTest.main](tests/CharmInkTest.java#L9) passed for all 48 names and rejected unrelated entries. A local Java2D preview checked the drawings at 38, 80 and 112 pixels and confirmed the canvas transform stayed intact. Android rendering and dimming still need a device check.
+
+## Boss illustrations
+
+[BossInk.draw](src/dev/hkmap/companion/BossInk.java#L30) draws an original portrait for each of the [47 revealed boss names](src/dev/hkmap/companion/BossInk.java#L57). It uses a transparent 64-unit square. The caller sets the size. Hidden entries and unknown names draw nothing. The [path cache](src/dev/hkmap/companion/BossInk.java#L42) holds only requested designs and keeps no progress or save data.
+
+**Automated.** Compiled with Java 17 and Android 35. [BossInkTest.main](tests/BossInkTest.java#L10) passed for the full roster and hidden names. **Desktop preview.** A temporary Java2D renderer checked the shapes at 38 and 80 pixels. All 94 renders were distinct and stayed in bounds. **Device.** Android rendering at both sizes still needs a live check.
