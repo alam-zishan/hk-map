@@ -20,6 +20,10 @@ final class RoomGuide {
         this.pixel = pixel;
     }
 
+    private static double tolerance(int height) {
+        return 12.0 * height / 1080;
+    }
+
     private int penalty(double x, double y) {
         if (x < 0 || y < 0 || x > 1 || y > 1) return 9;
         int p = pixel.applyAsInt(Math.min(width - 1, (int) (x * width)),
@@ -28,7 +32,9 @@ final class RoomGuide {
         return (p & 0x00808080) == 0 ? 0 : 2;
     }
 
-    Point crossing(Bounds from, Bounds to) {
+    private record Crossing(Point point, Point direction) {}
+
+    private Crossing crossing(Bounds from, Bounds to) {
         double l = Math.max(from.left(), to.left()), r = Math.min(from.right(), to.right());
         double t = Math.max(from.top(), to.top()), b = Math.min(from.bottom(), to.bottom());
         boolean vertical = (b - t) * height > (r - l) * width;
@@ -51,7 +57,9 @@ final class RoomGuide {
                 bestScore = score;
             }
         }
-        return best;
+        Point direction = vertical ? new Point(Math.signum(to.center().x() - from.center().x()), 0)
+                : new Point(0, Math.signum(to.center().y() - from.center().y()));
+        return new Crossing(best, direction);
     }
 
     private double cost(Point a, Point b) {
@@ -67,14 +75,66 @@ final class RoomGuide {
         return cost;
     }
 
-    List<Point> line(RegionMap region, List<String> rooms, Point start, Point target) {
-        if (rooms.isEmpty()) return List.of();
+    // The next index is a view into an intact plan. It can move backwards too.
+    record Progress(int next, double dx, double dy) {
+        String direction() {
+            if (dx == 0 && dy == 0) return "At exit";
+            return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "Head right →" : "Head left ←")
+                    : (dy > 0 ? "Head down ↓" : "Head up ↑");
+        }
+    }
+
+    record Plan(String room, List<Point> points, int exit, Point through, int width, int height) {
+        Point target() { return points.get(points.size() - 1); }
+
+        Progress locate(String currentRoom, Point knight) {
+            if (!room.equals(currentRoom) || !Bounds.FULL.contains(knight)) return null;
+            // Use capture pixels, independent of the zoom or the device display.
+            double radius = tolerance(height);
+            double best = Double.POSITIVE_INFINITY;
+            int next = 1;
+            // Only the current room's legs qualify. Neighbouring corridors may
+            // overlap in the artwork. Only the game's scene change advances rooms.
+            for (int i = 1; i <= exit; ++i) {
+                Point a = points.get(i - 1), b = points.get(i);
+                double x = (knight.x() - a.x()) * width, y = (knight.y() - a.y()) * height;
+                double dx = (b.x() - a.x()) * width, dy = (b.y() - a.y()) * height;
+                double length2 = dx * dx + dy * dy;
+                double t = length2 == 0 ? 0 : Math.max(0, Math.min(1, (x * dx + y * dy) / length2));
+                double distance = Math.hypot(x - t * dx, y - t * dy);
+                // At a bend both legs can be close. Prefer the outgoing leg,
+                // even when the player cut the corner or jumped over the turn.
+                if (distance <= radius || distance < best) {
+                    best = distance;
+                    next = i;
+                }
+            }
+            Point goal = points.get(next);
+            double dx = (goal.x() - knight.x()) * width, dy = (goal.y() - knight.y()) * height;
+            if (next == exit && through != null && Math.hypot(dx, dy) <= radius) {
+                // A route may start at the doorway. Aim through the common
+                // edge even when the compass has already crossed the estimate.
+                dx = through.x();
+                dy = through.y();
+            }
+            return new Progress(next, dx, dy);
+        }
+    }
+
+    Plan plan(RegionMap region, List<String> rooms, Point start, Point target) {
+        if (rooms.isEmpty()) return null;
+        int exit = 0;
+        Point through = null;
         List<Point> points = new ArrayList<>();
         points.add(start);
         for (int i = 1; i <= rooms.size(); ++i) {
             Point a = points.get(points.size() - 1);
-            Point b = i == rooms.size() ? target
-                    : crossing(region.rooms().get(rooms.get(i - 1)), region.rooms().get(rooms.get(i)));
+            Point b = target;
+            if (i < rooms.size()) {
+                Crossing door = crossing(region.rooms().get(rooms.get(i - 1)), region.rooms().get(rooms.get(i)));
+                b = door.point();
+                if (i == 1) through = door.direction();
+            }
             Point elbow = null;
             double best = cost(a, b);
             for (Point corner : List.of(new Point(a.x(), b.y()), new Point(b.x(), a.y()))) {
@@ -84,9 +144,13 @@ final class RoomGuide {
                     elbow = corner;
                 }
             }
-            if (elbow != null) points.add(elbow);
+            // Small offsets in the wall art can produce a tiny turn at an
+            // otherwise straight door. Keep the approach direction in that case.
+            if (elbow != null && Math.min(Math.abs(a.x() - b.x()) * width,
+                    Math.abs(a.y() - b.y()) * height) > tolerance(height)) points.add(elbow);
             points.add(b);
+            if (i == 1) exit = points.size() - 1;
         }
-        return List.copyOf(points);
+        return new Plan(rooms.get(0), List.copyOf(points), exit, through, width, height);
     }
 }

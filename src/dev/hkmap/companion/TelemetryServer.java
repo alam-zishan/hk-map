@@ -52,7 +52,9 @@ final class TelemetryServer implements Closeable {
                 if (listener.isClosed()) {
                     return;
                 }
-                connection.setSoTimeout(MapSession.TIMEOUT_MS);
+                // A loading pause can outlast the UI freshness threshold.
+                // Keep the socket so the relay need not resend every tile.
+                connection.setSoTimeout(10_000);
                 InputStream input = new BufferedInputStream(connection.getInputStream());
                 String line;
                 while ((line = readFrame(input)) != null) {
@@ -64,8 +66,11 @@ final class TelemetryServer implements Closeable {
                         session.receive(MapSession.Frame.parse(line), System.nanoTime());
                     }
                 }
-            } catch (IOException | IllegalArgumentException ignored) {
-                // End the session if its connection fails or sends an unsupported frame.
+            } catch (IllegalArgumentException invalidFrame) {
+                // A different game or malformed position cannot resume a pinned map.
+                session.unpin();
+            } catch (IOException disconnected) {
+                // Leave an explicit pin in place while waiting for the same feed.
             } finally {
                 client = null;
                 session.disconnect();

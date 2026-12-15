@@ -1,6 +1,6 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.4.0](../FEATURES.md) has three runtime components on the AYN Thor.
+[HK Map Atlas 0.4.2](../FEATURES.md) has three runtime components on the AYN Thor.
 A patch inside Hollow Knight reads game state and makes the map image.
 A Go relay carries that data and the Thor's button state.
 A Java Android app draws the image and marker on the lower touchscreen.
@@ -148,7 +148,8 @@ The 1920 × 1080 capture size is fixed.
 A foreground service owns the loopback listener and adds a touchable overlay to the secondary display.
 The window stays out of keyboard and gamepad focus.
 `MapSession` checks the title and Build ID and applies the L1 and L3 button transitions.
-It hides the overlay if the feed stops for 1.5 seconds.
+After 1.5 seconds without updates, the app discards the live position and hides an unpinned preview. A pinned native map stays on screen with **Map paused** until the same session resumes or the player unpins it. The socket allows 10 seconds between reads. A repeated image for the same session, area and revision preserves the existing room layout. Layout changes can reuse the decoded image.
+At a doorway the Knight can move up to 12 capture pixels beyond the reported room before the scene changes. If the projection drops out, the display can hold the last mapped position for up to 750 ms. This hold ends immediately when the map key, ownership, life or Shade changes. It adds no trail samples.
 A new game session clears the pin and cache.
 An explicit open pins the first available owned area once. The relay and app retain up to 14 compressed area images each in RAM.
 The relay keeps the observed zones for a root in a session map and prints a registration record when it sees a new pair.
@@ -156,7 +157,7 @@ The relay clears these records at a session change.
 The app caches two decoded area images at about 7.91 MiB each.
 World decodes on a worker thread, trims detached Quick Map lettering on a copy and draws cropped tiles at their native positions.
 Screen-space area labels avoid each other and the two markers. The original area PNG remains intact. [World rendering](../src/dev/hkmap/companion/WorldAtlas.java)
-Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
+Room guidance follows a directed graph. Only confirmed room pairs participate in the search. The drawing estimates turns from artwork after the room sequence is known. Each position update projects onto the current room’s segments. The app keeps the original points so backtracking reveals the path again. [Directions](../src/dev/hkmap/companion/RoomGuide.java)
 
 While the map is visible, the app checks for updates about every 16 milliseconds.
 Its Canvas view uses the same image-to-screen transform for the artwork, marker, and touch coordinates.

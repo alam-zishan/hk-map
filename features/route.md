@@ -6,7 +6,9 @@ Keep touch on the lower display and gamepad control with Hollow Knight in stock 
 
 ## Companion status
 
-Atlas 0.4.0 reads visible room bounds from the live game and searches up to three directed routes using observed crossings. Tap a room to see a gold guide, a direction arrow and the number of rooms left. Verified on the Thor in Crystal Peak. Turns are estimates. Door IDs, access rules and cross-area paths remain open.
+Atlas 0.4.2 reads visible room bounds from the live game and searches up to three directed routes using observed crossings. Tap a room to see a gold guide, a direction arrow and the number of rooms left. Verified on the Thor in Crystal Peak.
+The line and arrow use the same live position. Each movement projects onto segments up to the current room’s exit. The outgoing segment takes priority within a 12-pixel buffer at 1920 × 1080. Reversing restores earlier bends. A nearby segment in another room cannot advance the route. At a doorway the Knight can move up to 12 capture pixels past the current room while the game updates its room ID. The arrow points through the door. If the marker briefly vanishes, a pinned map holds the last valid position for up to 750 ms. Taps and room discovery still use exact bounds.
+Turns are estimates. Door IDs, access rules and cross-area paths remain open.
 See [current features](../FEATURES.md) for evidence and source locations. The remaining sections describe design goals and earlier research.
 
 ## Sources for the room graph

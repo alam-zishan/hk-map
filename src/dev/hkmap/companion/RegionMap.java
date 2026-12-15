@@ -134,6 +134,17 @@ record RegionMap(Key key, byte[] picture, Map<String, Bounds> rooms, Map<String,
         return bounds != null && bounds.contains(point);
     }
 
+    // On a doorway frame the native compass can cross the sprite boundary
+    // before the scene ID changes. Keep taps, Shade and discovery checks exact.
+    boolean tracksKnight(String room, Point point) {
+        if (world == null) return contains(room, point);
+        Bounds b = rooms.get(room);
+        if (b == null || !Bounds.FULL.contains(point)) return false;
+        double dx = Math.max(0, Math.max(b.left - point.x, point.x - b.right));
+        double dy = Math.max(0, Math.max(b.top - point.y, point.y - b.bottom));
+        return Math.hypot(dx * 1920, dy * 1080) <= 12;
+    }
+
     List<List<String>> routes(String origin, String target) {
         if (!rooms.containsKey(origin) || !rooms.containsKey(target)) {
             return List.of();
