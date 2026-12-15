@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 final class MapSession {
+    static final int MAP_CACHE_SIZE = 5;
     static final String PROGRAM_ID = "0100633007D48000";
     static final String BUILD_ID = "155C8506C654FB4DB14CC3AA668D029E";
     static final String ENABLED_KEY = "enabled." + PROGRAM_ID;
@@ -197,7 +198,7 @@ final class MapSession {
         }
         maps.keySet().removeIf(key -> key.area().equals(map.key().area()) && !key.equals(map.key()));
         maps.put(map.key(), map);
-        while (maps.size() > 3) {
+        while (maps.size() > MAP_CACHE_SIZE) {
             maps.remove(maps.keySet().iterator().next());
         }
     }

@@ -97,11 +97,7 @@ room_character:
     .word 0xa7000006 // nnSdk's existing svcOutputDebugString thunk
 #ifdef HK_MAP_CAPTURE_PROBE
 position_capture_state:
-    ldr w1, [sp, #120]
 #ifdef HK_MAP_CAPTURE_FEED
-    ldr x0, [sp]
-    add x2, sp, #63
-    ldr w3, [sp, #124]
 #ifdef HK_MAP_CAPTURE_PROJECT
     adr x4, sample_position
     movz x8, #0x3800
@@ -113,7 +109,7 @@ position_capture_state:
 #ifdef HK_MAP_CAPTURE_VISUALS
     movz w9, #0x4d32
 #elif defined(HK_MAP_CAPTURE_COMPASS)
-    movz w9, #0x4d35
+    movz w9, #0x4d36
 #else
     movz w9, #0x4d31
 #endif
@@ -126,17 +122,32 @@ position_capture_state:
     ldr w8, [x4, x8]
     cmp w8, w9
     b.ne resume_update
+    mov x8, #0x2860 // rtld resolver marker below main
+    sub x8, x4, x8
+    ldr w8, [x8]
+    cmp w8, w9
+    b.ne resume_update
+    str x4, [sp, #128]
+    mov x0, x4
+    ldr x1, [sp]
+    ldr w2, [sp, #120]
+    .word 0xa7000085 // Resolve the native Quick Map selection headlessly.
+    ldr x4, [sp, #128]
 #endif
     ldp s0, s1, [sp, #24]
 #endif
+    ldr w1, [sp, #120]
+    ldr x0, [sp]
+    add x2, sp, #63
+    ldr w3, [sp, #124]
 capture_state_call:
 #ifdef HK_MAP_CAPTURE_PROJECT
     .word 0xa700005d // SDK capture-state entry
 #else
     bl capture_state
 #endif
-    ldr w1, [sp, #120]
 #endif
+    ldr w1, [sp, #120]
 #if defined(HK_MAP_CAPTURE_COMPASS)
     tst w1, #7 // Preserve the image capture check interval.
 #elif defined(HK_MAP_HIDDEN_CAPTURE) || defined(HK_MAP_CAPTURE_GUARD) || defined(HK_MAP_CAPTURE_PINNED)

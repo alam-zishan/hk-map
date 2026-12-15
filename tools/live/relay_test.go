@@ -132,12 +132,44 @@ func TestMapCapture(t *testing.T) {
 	if err := sendSnapshot(&wire, "Live_1", *update.snapshot, buttons{l1: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := sendImage(&wire, "Live_1", regionKey{update.snapshot.area, update.snapshot.version}, data); err != nil {
+	if err := sendImage(&wire, "Live_1", update.snapshot.key(), data); err != nil {
 		t.Fatal(err)
 	}
 	lines := bytes.SplitN(wire.Bytes(), []byte{'\n'}, 3)
 	if len(lines) != 3 || !bytes.Contains(lines[0], []byte("\tAncient_Basin\tAbyss_03\t0.5\t0.25\t1\t0\tLive_1\t51\t1\t0\t-\t-\t-")) ||
 		!bytes.Contains(lines[1], []byte("\tLive_1\tAncient_Basin\t51\t")) || !bytes.Equal(lines[2], data) {
 		t.Fatal("capture sent the wrong state or image framing")
+	}
+}
+
+func TestNativeImageCache(t *testing.T) {
+	first, ok := parseMapSnapshot([]string{"00000020", "Ancient_Basin", "Room_Tram", "00000001",
+		"00000051", "1", "-", "-", "0000001d", "00000080", "00000001"})
+	if !ok || first.zone != 29 || first.root != 0x80 || first.epoch != 1 {
+		t.Fatalf("wrong native registration: %+v", first)
+	}
+	otherSave := first
+	otherSave.epoch++
+	if first.sameOwnedMap(otherSave) {
+		t.Fatal("a new save session must discard images from the previous session")
+	}
+	basin := first.key()
+	cache := make(imageCache, 0, imageCacheSize)
+	cache.put(basin, []byte{1})
+	for root := uint32(1); root < imageCacheSize; root++ {
+		cache.put(regionKey{identity: areaIdentity{root: root}}, []byte{2})
+	}
+	if got := cache.get(basin); !bytes.Equal(got, []byte{1}) {
+		t.Fatal("revisit must find its existing image")
+	}
+	cache.put(regionKey{identity: areaIdentity{root: 10}}, []byte{3})
+	if cache.get(regionKey{identity: areaIdentity{root: 1}}) != nil || len(cache) != imageCacheSize {
+		t.Fatal("the sixth image must evict the least recently used area")
+	}
+	newRevision := basin
+	newRevision.version++
+	cache.put(newRevision, []byte{4})
+	if cache.get(basin) != nil || !bytes.Equal(cache.get(newRevision), []byte{4}) || len(cache) != imageCacheSize {
+		t.Fatal("a bench revision must replace the previous image of that area")
 	}
 }

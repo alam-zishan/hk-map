@@ -7,7 +7,7 @@
     .word 0x484b4d32 // Runtime check that both matching add-on files were loaded
     b prepare_map_visuals
 #elif defined(HK_MAP_CAPTURE_COMPASS)
-    .word 0x484b4d35
+    .word 0x484b4d36
     .word 0xa7000080 // Tail branch to calibrate the private camera
 #else
     .word 0x484b4d31
