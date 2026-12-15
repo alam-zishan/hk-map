@@ -53,3 +53,9 @@ For battle history, distinguish prior victories from attempts observed since tra
 ## Design and history
 
 [Route design](features/route.md) · [Shade recovery design](features/death-route.md) · [Architecture and protocol](docs/architecture.md) · [Earlier product design](docs/product-design.md) · [Implementation history](work-explanation.md) · [Agent workflow](AGENTS.md)
+
+## Knight journal
+
+[Profile](src/dev/hkmap/companion/KnightJournal.java#L79) shows saved stats, grubs, rewards and Dreamer seals. The [Abilities page](src/dev/hkmap/companion/KnightJournal.java#L146) lists 19 powers, spells and arts. [Inventory](src/dev/hkmap/companion/KnightJournal.java#L190) tracks supplies, keys, relics and map tools. The [Charms page](src/dev/hkmap/companion/KnightJournal.java#L300) puts equipped charms first and tracks alternate forms in the same 40 slots.
+
+Values can lag behind play until the next save. Missing data stays unknown. One local Switch snapshot supplied all 221 scalar fields. [Java 17 tests](tests/KnightJournalTest.java#L13) passed for partial saves, upgrades, key use, rewards and charm states. Quest transitions and alternate forms still need device checks. [Field evidence and test steps](features/knight-journal.md)
