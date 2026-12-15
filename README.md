@@ -10,6 +10,7 @@ The separate room-view build shows position and trail dots in the current room.
 
 The screenshots show the Royal Waterways test on an AYN Thor.
 Give [the ADB setup guide](agent-setup.md) to your agent to install the two-screen map.
+Set Eden's per-game **GPU Mode** to **Accurate** for Hollow Knight to capture intact area maps.
 
 Read the [product design](docs/product-design.md) for the player experience and design decisions.
 Read the [architecture and run guide](docs/architecture.md) for the data flow, compatibility, and complete native-map setup.

@@ -176,6 +176,7 @@ adb -s "$SERIAL" shell getprop ro.build.version.release
 ```
 
 In the verified Eden build, long-press the Hollow Knight library tile and open **Info** to check the Program ID.
+Apply and verify **Accurate** GPU Mode in [Hollow Knight's per-game settings](../agent-setup.md#1-check-the-device-and-game).
 Check the main executable Build ID in the log from a normal launch.
 Use the IDs in the [requirements](#requirements) to confirm the game before installing the patch.
 
