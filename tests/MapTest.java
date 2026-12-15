@@ -81,6 +81,7 @@ public final class MapTest {
         testRouteProgress();
         testViewportGestures();
         testMapPresets();
+        testDoorways();
         testImageTransport();
         System.out.println("Pin, gestures, transport, atlas, fading dots, directed routes and life history passed.");
     }
@@ -274,7 +275,7 @@ public final class MapTest {
         String room = "Mines_13";
         List<RegionMap.Point> path = List.of(pixel(910, 464), pixel(910, 440),
                 pixel(1015, 440), pixel(960, 439));
-        RoomGuide.Plan guide = new RoomGuide.Plan(room, path, 2, 1920, 1080);
+        RoomGuide.Plan guide = new RoomGuide.Plan(room, path, 2, new RegionMap.Point(1, 0), 1920, 1080);
         require(guide.locate(room, pixel(910, 462)).direction().equals("Head up ↑"), "Approach the bend");
         require(guide.locate(room, pixel(912, 449)).next() == 2, "Accept a near miss at the bend");
         RoomGuide.Progress ahead = guide.locate(room, pixel(962, 439));
@@ -287,10 +288,73 @@ public final class MapTest {
         require(guide.locate(room, pixel(962, 439)).equals(ahead), "Rejoin after reversing");
         require(guide.locate("Mines_20", pixel(962, 439)) == null, "Reject stale room geometry");
         require(guide.locate(room, pixel(Double.NaN, 0)) == null, "No progress from a missing marker");
-        RoomGuide.Plan local = new RoomGuide.Plan(room, path.subList(0, 3), 2, 1920, 1080);
+        RoomGuide.Plan local = new RoomGuide.Plan(room, path.subList(0, 3), 2, null, 1920, 1080);
         require(local.locate(room, pixel(1015, 440)).dx() == 0, "Stop at the actual tap inside the room");
-        RoomGuide.Plan same = new RoomGuide.Plan(room, List.of(path.get(0), path.get(0)), 1, 1920, 1080);
+        RoomGuide.Plan same = new RoomGuide.Plan(room, List.of(path.get(0), path.get(0)), 1, null, 1920, 1080);
         require(same.locate(room, path.get(0)).dy() == 0, "Zero-length guide is stable");
+    }
+
+    private static void testDoorways() {
+        MapSession session = new MapSession();
+        session.requestOpen();
+        String shade = "B\t0.7\t0.42";
+        MapSession.Frame start = regional("Save1", "A", ".49", ".42", 1, true, 3, shade);
+        RegionMap.Key key = start.nativeState().key();
+        RegionMap map = new RegionMap(key, new byte[]{1},
+                Map.of("A", new RegionMap.Bounds(.4, .3, .5, .55),
+                       "B", new RegionMap.Bounds(.5, .3, .8, .55)),
+                Map.of("A", List.of("B"), "B", List.of("A")), RegionMap.Bounds.FULL);
+        session.receive(start, 0);
+        session.cache(map);
+        require(session.visibleMap(0).pinned(), "A live map is pinned");
+        RoomGuide geometry = new RoomGuide(1920, 1080, (x, y) -> 0xff333344);
+        for (int i = 1; i <= 4; i++) {
+            String room = i % 2 == 1 ? "A" : "B";
+            String other = room.equals("A") ? "B" : "A";
+            String x = room.equals("A") ? ".504" : ".496";
+            MapSession.Frame over = regional("Save1", room, x, ".42", 1, true, 3, shade);
+            session.receive(over, i);
+            RegionMap.Point point = new RegionMap.Point(over.x(), over.y());
+            require(!map.contains(room, point) && map.tracksKnight(room, point),
+                    "The Knight can overshoot a door without widening taps or Shade bounds");
+            require(session.visibleMap(i).frame() == over, "Show each room handoff without losing the pin");
+            RoomGuide.Plan plan = geometry.plan(map, List.of(room, other), point, map.rooms().get(other).center());
+            require(plan.locate(room, point).direction().equals(room.equals("A") ? "Head right →" : "Head left ←"),
+                    "A route started at a door points into the next room");
+        }
+        require(!map.tracksKnight("A", pixel(973, 454)) && !map.tracksKnight("Unknown", pixel(960, 454)),
+                "Limit the doorway buffer to known room edges");
+        session.receive(start, 10);
+        session.visibleMap(10);
+        int dots = session.trail(key, false).size();
+        MapSession.Frame missing = regional("Save1", "B", "-", "-", 1, true, 3, shade);
+        session.receive(missing, 11);
+        require(session.visibleMap(12).frame() == start && session.latestFrame(12) == missing
+                && session.trail(key, false).size() == dots, "A gap holds only the display");
+        require(session.visibleMap(10 + MapSession.DOOR_GRACE).frame() == missing,
+                "A sustained loss of the Compass cannot show an old position");
+        long now = TimeUnit.SECONDS.toNanos(1);
+        session.receive(start, now);
+        session.visibleMap(now);
+        now += TimeUnit.SECONDS.toNanos(3);
+        require(session.latestFrame(now) == null && session.visibleMap(now).paused(),
+                "A first load can exceed the live timeout without revealing the app below");
+        session.disconnect();
+        require(session.visibleMap(now).paused(), "Socket loss keeps the last native view paused");
+        session.receive(start, ++now);
+        session.cache(new RegionMap(key, new byte[]{1}, Map.of(), Map.of()));
+        require(!session.visibleMap(now).paused() && session.region(key) == map,
+                "A repeated image on reconnect cannot wipe a complete layout");
+        session.receive(regional("Save1", "B", "-", "-", 1, true, 3, "-\t-\t-"), ++now);
+        require(session.visibleMap(now).frame().nativeState().shade() == null,
+                "A cleared Shade overrides the hold immediately");
+        session.receive(start, ++now);
+        session.visibleMap(now);
+        session.receive(regional("Save1", "B", "-", "-", 1, true, 4, shade), ++now);
+        require(session.visibleMap(now).frame().nativeState().life() == 4, "Never hold a previous life");
+        session.disconnect();
+        session.unpin();
+        require(session.visibleMap(now) == null, "Unpin still works when paused");
     }
 
     private static void testImageTransport() throws Exception {

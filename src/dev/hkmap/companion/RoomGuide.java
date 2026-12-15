@@ -32,7 +32,9 @@ final class RoomGuide {
         return (p & 0x00808080) == 0 ? 0 : 2;
     }
 
-    Point crossing(Bounds from, Bounds to) {
+    private record Crossing(Point point, Point direction) {}
+
+    private Crossing crossing(Bounds from, Bounds to) {
         double l = Math.max(from.left(), to.left()), r = Math.min(from.right(), to.right());
         double t = Math.max(from.top(), to.top()), b = Math.min(from.bottom(), to.bottom());
         boolean vertical = (b - t) * height > (r - l) * width;
@@ -55,7 +57,9 @@ final class RoomGuide {
                 bestScore = score;
             }
         }
-        return best;
+        Point direction = vertical ? new Point(Math.signum(to.center().x() - from.center().x()), 0)
+                : new Point(0, Math.signum(to.center().y() - from.center().y()));
+        return new Crossing(best, direction);
     }
 
     private double cost(Point a, Point b) {
@@ -80,7 +84,7 @@ final class RoomGuide {
         }
     }
 
-    record Plan(String room, List<Point> points, int exit, int width, int height) {
+    record Plan(String room, List<Point> points, int exit, Point through, int width, int height) {
         Point target() { return points.get(points.size() - 1); }
 
         Progress locate(String currentRoom, Point knight) {
@@ -107,12 +111,11 @@ final class RoomGuide {
             }
             Point goal = points.get(next);
             double dx = (goal.x() - knight.x()) * width, dy = (goal.y() - knight.y()) * height;
-            if (next == exit && exit < points.size() - 1 && Math.hypot(dx, dy) <= radius) {
-                // The exit is estimated. Hold the approach heading at the seam
-                // instead of pointing back at it while waiting for a room change.
-                Point previous = points.get(exit - 1);
-                dx = (goal.x() - previous.x()) * width;
-                dy = (goal.y() - previous.y()) * height;
+            if (next == exit && through != null && Math.hypot(dx, dy) <= radius) {
+                // A route may start at the doorway. Aim through the common
+                // edge even when the compass has already crossed the estimate.
+                dx = through.x();
+                dy = through.y();
             }
             return new Progress(next, dx, dy);
         }
@@ -121,12 +124,17 @@ final class RoomGuide {
     Plan plan(RegionMap region, List<String> rooms, Point start, Point target) {
         if (rooms.isEmpty()) return null;
         int exit = 0;
+        Point through = null;
         List<Point> points = new ArrayList<>();
         points.add(start);
         for (int i = 1; i <= rooms.size(); ++i) {
             Point a = points.get(points.size() - 1);
-            Point b = i == rooms.size() ? target
-                    : crossing(region.rooms().get(rooms.get(i - 1)), region.rooms().get(rooms.get(i)));
+            Point b = target;
+            if (i < rooms.size()) {
+                Crossing door = crossing(region.rooms().get(rooms.get(i - 1)), region.rooms().get(rooms.get(i)));
+                b = door.point();
+                if (i == 1) through = door.direction();
+            }
             Point elbow = null;
             double best = cost(a, b);
             for (Point corner : List.of(new Point(a.x(), b.y()), new Point(b.x(), a.y()))) {
@@ -143,6 +151,6 @@ final class RoomGuide {
             points.add(b);
             if (i == 1) exit = points.size() - 1;
         }
-        return new Plan(rooms.get(0), List.copyOf(points), exit, width, height);
+        return new Plan(rooms.get(0), List.copyOf(points), exit, through, width, height);
     }
 }

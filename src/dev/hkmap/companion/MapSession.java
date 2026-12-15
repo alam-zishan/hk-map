@@ -17,6 +17,7 @@ final class MapSession {
     static final String BUILD_ID = "155C8506C654FB4DB14CC3AA668D029E";
     static final String ENABLED_KEY = "enabled." + PROGRAM_ID;
     static final int TIMEOUT_MS = 1500;
+    static final long DOOR_GRACE = TimeUnit.MILLISECONDS.toNanos(750);
     private static final Pattern AREA_ID = Pattern.compile("[A-Za-z0-9_ -]{1,48}");
     private static final Pattern AREA_SEPARATOR = Pattern.compile("[_\\s]+");
     private static final Pattern AREA_INITIAL = Pattern.compile("\\b[a-z]");
@@ -84,9 +85,11 @@ final class MapSession {
         }
     }
 
-    record VisibleMap(Frame frame, boolean pinned) {}
+    record VisibleMap(Frame frame, boolean pinned, boolean paused) {}
 
     private Frame frame;
+    private Frame presented;
+    private long lastMappedAt;
     private long lastFrame;
     private boolean pinned;
     private boolean openRequested;
@@ -187,16 +190,35 @@ final class MapSession {
             pinned = true;
             openRequested = false;
         }
+        // A held image must never cross a save, revision, ownership, life or Shade change.
+        if (!pinned || (presented != null && !presented.nativeState().equals(state))) presented = null;
         frame = next;
         lastFrame = now;
     }
 
     synchronized VisibleMap visibleMap(long now) {
         expire(now);
-        if (frame == null || (!pinned && (!frame.l1() || waitForL1Up))) {
-            return null;
+        if (frame == null) {
+            // The feed can stall during a first room load. An explicit pin
+            // owns the lower display until unpinned or a new session starts.
+            return pinned && presented != null ? new VisibleMap(presented, true, true) : null;
         }
-        return new VisibleMap(frame, pinned);
+        if (!pinned && (!frame.l1() || waitForL1Up)) return null;
+        NativeState state = frame.nativeState();
+        RegionMap map = state == null ? null : maps.get(state.key());
+        if (pinned && state != null && state.owned() && map != null && map.world() != null) {
+            if (map.tracksKnight(frame.room(), new RegionMap.Point(frame.x(), frame.y()))) {
+                lastMappedAt = lastFrame;
+            } else if (presented != null && now - lastMappedAt < DOOR_GRACE
+                    && map.tracksKnight(presented.room(), new RegionMap.Point(presented.x(), presented.y()))) {
+                // Only the display holds a position. Missing samples never become trail points.
+                return new VisibleMap(presented, true, false);
+            }
+            presented = frame;
+        } else {
+            presented = null;
+        }
+        return new VisibleMap(frame, pinned, false);
     }
 
     synchronized Frame latestFrame(long now) {
@@ -222,6 +244,12 @@ final class MapSession {
     }
 
     private void put(RegionMap map) {
+        RegionMap prior = maps.get(map.key());
+        // On reconnect the relay repeats IMAGE before LAYOUT. Do not tear
+        // down a complete map or its routes while the same PNG is in flight.
+        if (prior != null && prior.world() != null && map.rooms().isEmpty()
+                && map.world() == null) return;
+        if (map.equals(prior)) return;
         maps.keySet().removeIf(key -> key.area().equals(map.key().area()) && !key.equals(map.key()));
         maps.put(map.key(), map);
         while (maps.size() > MAP_CACHE_SIZE) {
@@ -265,12 +293,14 @@ final class MapSession {
     }
 
     synchronized boolean waitingToOpen() {
-        return openRequested;
+        // A pinned area still awaiting its first image has no frame to freeze.
+        return openRequested || (pinned && nativeSession != null && frame == null && presented == null);
     }
 
     synchronized void unpin() {
         openRequested = false;
         pinned = false;
+        presented = null;
         waitForL1Up = frame != null && frame.l1();
     }
 
@@ -282,6 +312,7 @@ final class MapSession {
     }
 
     private void resetView() {
+        presented = null;
         frame = null;
         pinned = false;
         waitForL1Up = false;

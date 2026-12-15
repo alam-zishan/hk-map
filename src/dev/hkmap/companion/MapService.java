@@ -66,6 +66,7 @@ public final class MapService extends Service {
     private Button previousLife;
     private LinearLayout routeControls;
     private boolean visible;
+    private CharSequence titleBeforePause;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -232,7 +233,23 @@ public final class MapService extends Service {
         MapSession.Frame newest = session.latestFrame(now);
         map.track(newest);
         MapSession.VisibleMap view = session.visibleMap(now);
-        if (view != null) {
+        boolean paused = view != null && view.paused();
+        if (paused != (titleBeforePause != null)) {
+            if (paused) {
+                titleBeforePause = title.getText();
+                title.setText("Map paused");
+                map.endGesture();
+            } else {
+                title.setText(titleBeforePause);
+                titleBeforePause = null;
+            }
+            map.setAlpha(paused ? .55f : 1f);
+            for (Button button : List.of(worldButton, mapMode, followView, resetView,
+                    routeHere, routeShade, routeChoice, previousLife)) {
+                button.setEnabled(!paused);
+            }
+        }
+        if (view != null && !paused) {
             MapSession.Frame frame = view.frame();
             if (!frame.area().equals(titleArea)) {
                 titleArea = frame.area();
@@ -405,10 +422,13 @@ public final class MapService extends Service {
                 resetViewport();
             }
             if (regionChanged) {
+                // A layout refresh often only adds a room or a crossing.
+                if (region == null || nextRegion == null || region.picture() != nextRegion.picture()) {
+                    bitmap = null;
+                    artwork = null;
+                    attemptedDecode = false;
+                }
                 region = nextRegion;
-                bitmap = null;
-                artwork = null;
-                attemptedDecode = false;
             }
             if (!attemptedDecode && region != null && next.nativeState().owned()) {
                 attemptedDecode = true;
@@ -466,7 +486,7 @@ public final class MapService extends Service {
         }
 
         private boolean canNavigate() {
-            return readyRegion() && region.contains(frame.room(), new RegionMap.Point(frame.x(), frame.y()));
+            return readyRegion() && region.tracksKnight(frame.room(), new RegionMap.Point(frame.x(), frame.y()));
         }
 
         private boolean readyRegion() {
@@ -805,6 +825,7 @@ public final class MapService extends Service {
                 endGesture();
                 return true;
             }
+            if (titleBeforePause != null) return true;
             if (!pinned || !hasMapImage() || viewport == null) {
                 return super.onTouchEvent(event);
             }
