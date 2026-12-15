@@ -1,11 +1,12 @@
 # HK Map
 
-See [current features and device checks](FEATURES.md) for the live 0.5.0 build.
+See [current features and device checks](FEATURES.md) for the live 0.6.0 build.
 
 HK Map pins Hollow Knight's own area map on the AYN Thor's lower screen while the game runs in stock Eden on the upper screen.
 The native map add-on reads the game's Quick Map rules and shows the Knight's live position.
 The live map adds fading movement dots, room directions and a zoomable view of all owned areas.
-Tap **Journal** on a pinned map for saved Knight stats, abilities, inventory, charms, bosses, NPCs and area notes. The journal needs the [read-only save helper](agent-setup.md#start-the-field-journal).
+Tap **Journal** on a pinned map for live Knight health, Lifeblood, Soul and reserve. The [read-only save helper](agent-setup.md#start-the-field-journal) adds the Nail and base damage, Progress, abilities, inventory, charms, bosses, NPCs and area notes.
+Update the add-on, relay and APK together for live stats.
 
 | Upper display | Lower display |
 | --- | --- |
@@ -30,7 +31,9 @@ Hollow Knight game imagery belongs to its rights holders.
 | Click L3 while holding L1 | Pin the map. |
 | Release L1 after pinning | Keep the map open and keep playing. |
 | **Open on bottom screen** | Pin the first owned area automatically. Resume Eden if paused. |
-| **Journal** and **Map** | Read the last save and return to the map. Tap a row to enlarge its illustration and read the notes. |
+| **Journal** | **Knight** shows the meters and equipped Nail. **Progress** shows Journey, grubs, Dreamers and Hunter’s Journal. Tap a list row to enlarge the illustration and read the notes. |
+| Top-left menu button | Hide or restore the journal sidebar. Atlas remembers your choice. |
+| **Map** at top right | Return to the map and current route. |
 | **Bosses** → **Info mode** | Show unconfirmed names and hints. The toggle resets when you leave the page. |
 | **World** and **Return** | Explore all charted areas or go back to the live area. Tap an area in World to zoom. |
 | Tap a room in the live area | Show a gold route to a selected point through known crossings. |
@@ -66,7 +69,7 @@ Stock Eden remained in focus while the right and left movement tests ran.
 2. **Thor relay.** A small Go program runs on Android as the ADB shell user.
    It receives direct positions, follows `YuzuNative` messages in Android logcat, and reads L1 and L3 from the Thor's Odin Controller.
    Eden batches debug messages, so the direct position feed reaches the relay sooner. [Eden debug buffering](https://github.com/eden-emulator/mirror/blob/d99a8c65ccfdd7dcf9ff80a8aac0ff8109998c47/src/core/hle/kernel/svc/svc_debug_string.cpp#L16-L44)
-   It sends the room, X and Y, and button states over TCP to `127.0.0.1:42681` on the same Thor.
+   It sends the room, X and Y, button states and available Knight readings over TCP to `127.0.0.1:42681` on the same Thor.
 3. **Android companion.** A Java `ServerSocket` receives the updates and checks the title and executable IDs in each frame.
    The app reads its Hollow Knight opt-in from Android `SharedPreferences`.
    Android `DisplayManager` selects the lower display, and `WindowManager` creates an overlay on that display.
@@ -76,7 +79,7 @@ Stock Eden remained in focus while the right and left movement tests ran.
    scrcpy mirrors the displays for inspection when you want to see them on the workstation.
 
 The standard position patch logs the active room and its local coordinates every eight frames.
-The native map add-on adds artwork, ownership, the mapped-room list revision, and the projected Compass position.
+The native map add-on adds artwork, ownership, the mapped-room list revision, the projected Compass position and Knight readings.
 The patch targets the Switch build above and the native CPU layout observed in stock Eden `1f6734c`.
 Use the patch only with that combination.
 
@@ -265,6 +268,7 @@ The optional [demo feed](tools/demo-feed.py) uses `HKMAP/1`.
 Its coordinates are fractions of an optional imported image, from the upper-left corner.
 It connects to the workstation's port 42681 when you set up an ADB forward to port 42681 on the Thor.
 
+With live readings, `HKMAP/4` adds eight decimal values to the `HKMAP/3` position record. [Protocol details](docs/architecture.md#3-carry-positions-and-images-to-android)
 The regional protocol sends a position record, then an image record for an owned area when its art is available.
 Its positions and room bounds use fractions of the full image from the upper-left corner.
 A dash pair means the player or Shade projection is unavailable.
@@ -273,6 +277,7 @@ After the layout records, the receiver reads exactly the declared number of PNG 
 A pinned regional map stays on the lower screen through room loads. If the feed disconnects or goes quiet for 1.5 seconds, the map dims and shows **Map paused**. It resumes automatically with the same save session. **Unpin** still works while paused.
 
 ```text
+HKMAP/4      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y  health  max_health  base_masks  lifeblood  soul  max_soul  reserve  max_reserve
 HKMAP/3      program_id  build_id  area  room  x  y  l1  l3  session  revision  owned  life  shade_room  shade_x  shade_y
 HKMAP/IMAGE  program_id  build_id  session  area  revision  png_bytes  room_count  passage_count
 room  left  top  right  bottom

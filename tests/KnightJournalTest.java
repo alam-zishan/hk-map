@@ -12,7 +12,8 @@ import static dev.hkmap.companion.JournalEntry.State.*;
 public final class KnightJournalTest {
     public static void main(String[] args) {
         partialSave();
-        profile();
+        progress();
+        status();
         abilities();
         inventory();
         charms();
@@ -31,18 +32,18 @@ public final class KnightJournalTest {
                 }
             }
         }
-        List<JournalEntry> rows = KnightJournal.profile(Map.of("grubsCollected", "47", "playTime", "NaN",
+        List<JournalEntry> rows = KnightJournal.progress(Map.of("grubsCollected", "47", "playTime", "NaN",
                 "geo", "-1", "health", "0", "completionPercent", "0", "lurienDefeated", "true"));
         for (String name : List.of("Grubs rescued", "Rewards waiting", "Play time", "Geo",
-                "Health", "Completion", "Seals broken", "Herrah")) {
+                "Completion", "Seals broken", "Herrah")) {
             check(rows, name, UNKNOWN, "Unknown");
         }
         check(KnightJournal.abilities(Map.of("hasDash", "1")), "Mothwing Cloak", UNKNOWN, "Unknown");
         check(KnightJournal.inventory(Map.of("hasWhiteKey", "false")), "Elegant Key", UNKNOWN, "Unknown");
     }
 
-    private static void profile() {
-        List<JournalEntry> rows = KnightJournal.profile(Map.of("grubsCollected", "16", "grubRewards", "13",
+    private static void progress() {
+        List<JournalEntry> rows = KnightJournal.progress(Map.of("grubsCollected", "16", "grubRewards", "13",
                 "completionPercentage", "54.0", "playTime", "7323.75", "permadeathMode", "1",
                 "health", "0", "maxHealth", "7", "charmSlotsFilled", "9", "charmSlots", "8", "geo", "0"));
         check(rows, "Grubs rescued", INFO, "16 / 46");
@@ -50,19 +51,67 @@ public final class KnightJournalTest {
         check(rows, "Play time", INFO, "2h 2m");
         check(rows, "Completion", INFO, "54%");
         check(rows, "Mode", INFO, "Steel Soul");
-        check(rows, "Health", INFO, "0 / 7");
+        require(rows.stream().noneMatch(e -> e.group().equals("Knight")) && rows.stream().anyMatch(
+                e -> e.group().equals("Hunter's Journal")), "Progress groups are separate from status");
         check(rows, "Notches", INFO, "9 / 8");
         check(rows, "Geo", INFO, "0");
-        rows = KnightJournal.profile(Map.of("lurienDefeated", "false", "hegemolDefeated", "true",
+        rows = KnightJournal.progress(Map.of("lurienDefeated", "false", "hegemolDefeated", "true",
                 "monomonDefeated", "false", "grubsCollected", "1", "grubRewards", "2"));
         check(rows, "Herrah", YES, "Seal broken");
         check(rows, "Lurien", NO, "Sealed");
         check(rows, "Monomon", NO, "Sealed");
         check(rows, "Seals broken", INFO, "1 / 3");
         check(rows, "Rewards waiting", UNKNOWN, "Unknown");
-        rows = KnightJournal.profile(Map.of("guardiansDefeated", "2"));
+        rows = KnightJournal.progress(Map.of("guardiansDefeated", "2"));
         check(rows, "Seals broken", INFO, "2 / 3");
         check(rows, "Herrah", UNKNOWN, "Unknown");
+    }
+
+    private static void status() {
+        Map<String,String> save = Map.of("health","0","maxHealth","7","nailSmithUpgrades","2","nailDamage","13");
+        KnightJournal.Status old = KnightJournal.status(save, null);
+        require(!old.live() && old.vitals().health() == 0 && old.vitals().reserve() == -1, "Zero and missing");
+        String frame = "HKMAP/4\t" + MapSession.PROGRAM_ID + "\t" + MapSession.BUILD_ID
+                + "\tCrystal_Peak\tMines_18\t0.3\t0.5\t0\t0\tLive_123_1\t51\t1\t1\t-\t-\t-";
+        MapSession.Frame next = MapSession.Frame.parse(frame + "\t7\t9\t7\t2\t44\t66\t13\t33");
+        KnightJournal.Status active = KnightJournal.status(save, next.vitals());
+        require(active.live() && active.vitals().equals(new KnightJournal.Vitals(7,9,7,2,44,66,13,33)),
+                "Active frame overrides the last save");
+        require(active.nail().equals("Channelled Nail") && active.damage() == 13, "Saved Nail");
+        require(MapSession.Frame.parse(frame.replace("HKMAP/4","HKMAP/3")).vitals() == null, "Old relay");
+        for (String invalid : List.of("", "\t1", "\t-1\t7\t7\t0\t24\t99\t0\t0", "\t0\t7\t7\t0\t0\t0\t0\t0")) {
+            try {
+                MapSession.Frame.parse(frame + invalid);
+                throw new AssertionError("Invalid readings");
+            } catch (IllegalArgumentException expected) {}
+        }
+        MapSession session = new MapSession();
+        session.requestOpen();
+        session.receive(next, 1);
+        var key = next.nativeState().key();
+        session.cache(new RegionMap(key, new byte[0], Map.of("Mines_18", RegionMap.Bounds.FULL),
+                Map.of(), new RegionMap.Bounds(-1, -1, 1, 1)));
+        require(session.visibleMap(1).frame().vitals().blue() == 2, "Initial Lifeblood");
+        session.receive(MapSession.Frame.parse(frame + "\t7\t9\t7\t1\t55\t66\t11\t33"), 2);
+        var updated = session.visibleMap(2).frame().vitals();
+        require(updated.equals(new KnightJournal.Vitals(7, 9, 7, 1, 55, 66, 11, 33)),
+                "Stationary Knight still updates");
+        session.disconnect();
+        require(session.visibleMap(3).paused() && session.visibleMap(3).frame().vitals().equals(updated),
+                "Pause holds the latest readings");
+        session.receive(next, 4);
+        require(!session.visibleMap(4).paused() && session.visibleMap(4).frame().vitals().equals(next.vitals()),
+                "Resume restores live counters");
+        session.receive(MapSession.Frame.parse(frame.replace("Live_123_1", "Live_124_2")
+                .replace("HKMAP/4", "HKMAP/3")), 5);
+        require(session.visibleMap(5) == null && session.latestFrame(5).vitals() == null,
+                "New slot cannot inherit the last readings");
+        Set<String> names = new HashSet<>();
+        for (int i = 0; i <= 4; i++) {
+            names.add(KnightJournal.status(Map.of("nailSmithUpgrades", Integer.toString(i)), null).nail());
+        }
+        require(names.size()==5 && KnightJournal.status(Map.of("nailSmithUpgrades","9"),null).tier()==-1,
+                "Five distinct Nail tiers");
     }
 
     private static void abilities() {
@@ -151,11 +200,12 @@ public final class KnightJournalTest {
                 }
             };
             pages(data);
+            KnightJournal.status(data,null);
         }
     }
 
     private static List<List<JournalEntry>> pages(Map<String, String> data) {
-        return List.of(KnightJournal.profile(data), KnightJournal.abilities(data),
+        return List.of(KnightJournal.progress(data), KnightJournal.abilities(data),
                 KnightJournal.inventory(data), KnightJournal.charms(data));
     }
 

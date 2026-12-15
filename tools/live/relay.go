@@ -100,7 +100,32 @@ var tileNames = [...]string{"", "Ancient_Basin", "City_of_Tears", "Howling_Cliff
 	"Forgotten_Crossroads", "Crystal_Peak", "Deepnest", "Fog_Canyon", "Fungal_Wastes",
 	"Greenpath", "Kingdoms_Edge", "Queens_Gardens", "Resting_Grounds", "Dirtmouth", "Royal_Waterways"}
 
+type vitals struct {
+	health, maxHealth, base, blue, soul, maxSoul, reserve, maxReserve uint32
+}
+
+// The optional four words precede the original 23 layout fields.
+// Keep routing usable if the game is still initializing its counters.
+func readVitals(fields []string) vitals {
+	var w [4]uint32
+	for i := range w {
+		n, ok := hexWord(fields[i])
+		if !ok {
+			return vitals{}
+		}
+		w[i] = n
+	}
+	hp, ok := hexWord(fields[14])
+	v := vitals{hp, w[0] & 255, (w[0] >> 8) & 255, w[0] >> 16, w[1] >> 16, w[1] & 65535, w[2], w[3]}
+	if !ok || v.base == 0 || v.base > 32 || v.maxHealth > 64 || v.health > 64 || v.blue > 255 ||
+		v.maxSoul == 0 || v.maxSoul > 999 || v.soul > 999 || v.maxReserve > 999 || v.reserve > 999 {
+		return vitals{}
+	}
+	return v
+}
+
 type mapSnapshot struct {
+	vitals    vitals
 	tile      uint32
 	placement rect
 	obs       observation
@@ -125,7 +150,7 @@ func (snapshot mapSnapshot) sameOwnedMap(other mapSnapshot) bool {
 }
 
 func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
-	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11 && len(fields) != 34) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
+	if (len(fields) != 8 && len(fields) != 10 && len(fields) != 11 && len(fields) != 34 && len(fields) != 38) || !validMapName(fields[1]) || !validMapName(fields[2]) ||
 		(fields[5] != "0" && fields[5] != "1") {
 		return mapSnapshot{}, false
 	}
@@ -145,14 +170,19 @@ func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
 		}
 		snapshot.zone, snapshot.root = zone, root
 	}
-	if len(fields) == 34 {
-		snapshot.tile, ok = hexWord(fields[25])
+	if len(fields) >= 34 {
+		layout := fields[11:]
+		if len(fields) == 38 {
+			snapshot.vitals = readVitals(layout)
+			layout = layout[4:]
+		}
+		snapshot.tile, ok = hexWord(layout[14])
 		if !ok || snapshot.tile > imageCacheSize {
 			return mapSnapshot{}, false
 		}
 		if snapshot.tile != 0 {
 			var v [6]float64
-			for i, word := range fields[26:32] {
+			for i, word := range layout[15:21] {
 				w, ok := hexWord(word)
 				if !ok {
 					return mapSnapshot{}, false
@@ -161,7 +191,7 @@ func parseMapSnapshot(fields []string) (snapshot mapSnapshot, ok bool) {
 			}
 			snapshot.placement = worldRect(v[0], v[1], v[2], v[3], v[4], v[5])
 		}
-		snapshot.obs, ok = parseObservation(fields[11:])
+		snapshot.obs, ok = parseObservation(layout)
 		if !ok {
 			return mapSnapshot{}, false
 		}
@@ -816,9 +846,14 @@ func sendSnapshot(output io.Writer, session string, mapState mapSnapshot, button
 	if mapState.shade == "" {
 		mapState.shade = "-\t-\t-"
 	}
-	_, err := fmt.Fprintf(output, "HKMAP/3\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t%d\t%s\n",
-		gameHeader, mapState.area, mapState.room, mapState.u, mapState.v, flag(buttons.l1), flag(buttons.l3),
-		session, mapState.version, flag(mapState.owned), mapState.life, mapState.shade)
+	version, extra := "HKMAP/3", ""
+	if v := mapState.vitals; v != (vitals{}) {
+		version = "HKMAP/4"
+		extra = fmt.Sprintf("\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", v.health, v.maxHealth, v.base, v.blue, v.soul, v.maxSoul, v.reserve, v.maxReserve)
+	}
+	_, err := fmt.Fprintf(output, "%s\t%s%s\t%s\t%s\t%s\t%d\t%d\t%s\t%x\t%d\t%d\t%s%s\n",
+		version, gameHeader, mapState.area, mapState.room, mapState.u, mapState.v, flag(buttons.l1), flag(buttons.l3),
+		session, mapState.version, flag(mapState.owned), mapState.life, mapState.shade, extra)
 	return err
 }
 
