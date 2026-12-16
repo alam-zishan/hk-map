@@ -141,9 +141,18 @@ public final class SetupActivity extends Activity {
             return;
         }
         DisplayManager manager = getSystemService(DisplayManager.class);
-        Display[] displays = manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
-        if (displays.length == 0) {
-            displays = manager.getDisplays();
+        Display[] displays;
+        if (getIntent().hasExtra(MapService.DISPLAY_ID)) {
+            int requested = getIntent().getIntExtra(MapService.DISPLAY_ID, Display.DEFAULT_DISPLAY);
+            Display target = requested > Display.DEFAULT_DISPLAY ? manager.getDisplay(requested) : null;
+            if (target == null || !target.isValid()) {
+                Toast.makeText(this, "The selected secondary display is unavailable.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            displays = new Display[]{target};
+        } else {
+            displays = manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+            if (displays.length == 0) displays = manager.getDisplays();
         }
         for (Display display : displays) {
             int displayId = display.getDisplayId();

@@ -52,7 +52,7 @@ The relay lost its cached maps on a reconnect during the test. The 0.7.1 [recove
 
 - The 11 recorded captures retained every source pixel through [area sampling](../src/dev/hkmap/companion/AreaImage.java#L63). Removing transparent borders cut the mean decoded backing image from 7.91 to 3.68 MiB. The app keeps two recent decoded images and up to 14 compressed areas. [World](../src/dev/hkmap/companion/WorldAtlas.java#L71) retains its own cropped tiles while open.
 - [World cleanup](../src/dev/hkmap/companion/AtlasInk.java#L23) used 8.28 MiB of scratch arrays on these images, down from 18 MiB. The run queue can grow on other inputs. In 11 alternating Java 17 passes, median cleanup time across the captures fell from 58.55 to 14.88 ms, excluding decoding.
-- Java 17 loopback checks with 32,768 samples per batch measured about 4,368 bytes allocated per packet before the change. The [decoder](../src/dev/hkmap/companion/MapSession.java#L77) and reader used under one byte per identical packet and 584 bytes per moving packet after warmup. [Go heartbeat encoding](../tools/live/relay_test.go#L334) dropped from 11 allocations to zero on a repeated snapshot. The relay still transmits every update.
+- Java 17 loopback checks with 32,768 samples per batch measured about 4,368 bytes allocated per packet before the change. The [decoder](../src/dev/hkmap/companion/MapSession.java#L77) and reader used under one byte per identical packet and 584 bytes per moving packet after warmup. [Go heartbeat encoding](../tools/live/relay_test.go#L337) dropped from 11 allocations to zero on a repeated snapshot. The relay still transmits every update.
 
 ## Repeat the measurement
 
@@ -64,4 +64,6 @@ python3 tests/test_profile_thor.py
 go test -bench=Heartbeat -benchmem tools/live/relay.go tools/live/relay_test.go
 ```
 
-The [profiler](../tools/profile-thor.py#L115) samples about once per second using ADB. The actual interval includes shell and SurfaceFlinger overhead. It captures counters only. It does not change settings or control either screen. For the other app ID, add `--package dev.hkmap.companion`. Keep the game running with both displays awake. Compare the same view after a similar warmup. No combat, battery-life or long-duration thermal conclusions were tested.
+Choose a different installed Eden with `--eden-package PACKAGE`. Missing Adreno counters or `--no-gpu` leave both GPU readings as `null`. CPU, RAM and presentation checks still require Android shell access to the relevant counters.
+
+The [profiler](../tools/profile-thor.py#L121) samples about once per second using ADB. The actual interval includes shell and SurfaceFlinger overhead. It captures counters only. It does not change settings or control either screen. For the other app ID, add `--package dev.hkmap.companion`. Keep the game running with both displays awake. Compare the same view after a similar warmup. No combat, battery-life or long-duration thermal conclusions were tested.

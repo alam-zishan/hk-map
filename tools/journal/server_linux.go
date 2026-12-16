@@ -1,4 +1,4 @@
-// ADB shell helper for the Thor. Only the installed companion UID can query it.
+// Android shell helper. Only the installed companion UID can query it.
 package main
 
 import (

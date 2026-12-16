@@ -9,7 +9,7 @@ Keep game images, raw logs, route imports and saves out of Git.
 
 ## Device setup
 
-Follow [agent-setup.md](agent-setup.md) to set up and verify HK Map on an AYN Thor over ADB.
+Follow [agent-setup.md](agent-setup.md) to set up and verify the complete release ZIP over ADB. Test against the actual device and installed Eden package. Record host and hardware coverage separately. Keep signing material outside Git.
 
 ## Worktree workflow
 

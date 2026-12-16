@@ -1,8 +1,8 @@
 # HK Map architecture and run guide
 
-[HK Map Atlas 0.7.1](../FEATURES.md) has three map components and an optional journal reader on the AYN Thor.
+[HK Map Atlas 0.8.0](../FEATURES.md) has three map components and an optional journal reader on Android.
 A patch inside Hollow Knight reads game state and makes the map image.
-A Go relay carries that data and the Thor's button state.
+A Go relay carries that data and optional controller input.
 A Java Android app draws the image and marker on the lower touchscreen.
 The journal reader supplies only requested numeric and boolean fields from the matching save.
 
@@ -12,12 +12,12 @@ The [product design](product-design.md) explains the player experience and the a
 
 ```mermaid
 flowchart LR
-    subgraph Thor["AYN Thor"]
+    subgraph Thor["Android device"]
         subgraph Eden["Stock Eden"]
             Game["Hollow Knight and HK Map patch"]
         end
         Top["Upper display"]
-        Controller["Odin Controller"]
+        Controller["Optional controller"]
         Relay["Go relay under Android shell"]
         App["Java companion"]
         Save["Selected Eden user and slot"] -->|Read only| Journal["Journal reader under Android shell"]
@@ -34,9 +34,9 @@ flowchart LR
     end
 ```
 
-Both sockets use `127.0.0.1` on the Thor.
+Both sockets use `127.0.0.1` on the Android device.
 The workstation uses ADB to install and start the components.
-After setup, the Thor runs the data flow on its own.
+After setup, the device runs the data flow on its own.
 scrcpy is optional and mirrors the displays for inspection.
 
 ## 1. Read the game state
@@ -98,12 +98,12 @@ The patch supplies a marker only when the Wayward Compass is equipped and it can
 | Fallback state | The patch writes to Eden's `YuzuNative` Android log every eight game frames. The relay uses this path when direct updates stop. |
 | Map image | The game logs the PNG in numbered hex chunks. The relay follows Eden's disk log, checks the complete image, and accepts it only for the matching owned area and revision. |
 | Image recovery | If an owned area still has no image after eight seconds, the relay asks the game to resend it. |
-| Button state | The relay finds the Linux input device named `Odin Controller` and reads L1 and L3. It sends updated button state promptly using the most recent fresh position. |
+| Button state | The relay prefers the built-in Odin Controller or selects a single compatible Linux gamepad. Pass `--controller eventN` for an explicit compatible input or `--controller off` to disable it. L1 and L3 changes use the most recent fresh position. |
 | Relay output | A local TCP stream on port `42681` sends live state and occasional image records to the app. |
 
 Direct positions keep marker movement responsive when Eden batches its log messages.
 At 60 game frames per second, a sample every two frames gives 30 position samples per second.
-The [relay writer](../tools/live/relay.go#L903) reuses the last encoded snapshot for identical updates. It still sends each heartbeat and processes room observations before encoding.
+The [relay writer](../tools/live/relay.go#L964) reuses the last encoded snapshot for identical updates. It still sends each heartbeat and processes room observations before encoding.
 One Thor test measured 30 position packets per second and 29.73 presented frames per second on the lower display. [Rate measurements](../work-explanation.md#faster-marker-position-updates)
 
 The guest UDP record has space-separated fields.
@@ -150,9 +150,8 @@ The single-patch room view uses `HKMAP/2` records with room-local X and Y, which
 ## 4. Draw the lower map and handle pinning
 
 The setup app stores a per-title enable switch in Android preferences.
-It selects the first valid secondary display, preferring Android's presentation display list.
+The [installer](../tools/setup.py#L106) chooses one active physical secondary display or asks for an explicit ID. [SetupActivity](../src/dev/hkmap/companion/SetupActivity.java#L146) honors that ID. Manual startup prefers Android’s presentation displays. [Display removal](../src/dev/hkmap/companion/MapService.java#L131) stops the service. Reopen it after reconnecting the display.
 The app measures the actual window and artwork to calculate the fit.
-The tested Thor reported display ID `0` for the upper screen and `4` for the lower screen.
 Android supplies both the display ID and the window size at runtime.
 The 1920 × 1080 capture size is fixed.
 
@@ -179,126 +178,20 @@ Unpin removes the overlay window and exposes the lower app underneath. [Session]
 
 [Knight](../src/dev/hkmap/companion/KnightPanel.java#L86) renders the active frame’s health and Soul values, including Lifeblood and reserve, plus live Geo. The [journal](../src/dev/hkmap/companion/JournalView.java#L164) updates the meters when readings or pause state change, including while stationary. A stalled feed labels the held values **Paused**. A legacy feed shows the saved set under **Last save**. Live values still work without the reader. [Progress](../src/dev/hkmap/companion/KnightJournal.java#L79), Nail tier, spell tiers and base damage come from the last save. Only the sidebar preference persists across journal sessions on disk.
 
-The [launcher](../tools/start-journal.sh) selects one Eden user directory and the package UID. The [Go reader](../tools/journal/server_linux.go) listens on the Android abstract socket `hk-map-journal-<uid>`. It accepts only that UID. The [client](../src/dev/hkmap/companion/JournalReader.java) checks the peer is Android shell (UID 2000). No external service receives player data.
+The [installer](../tools/setup.py#L156) selects one Eden user directory and the package UID. The [Go reader](../tools/journal/server_linux.go) listens on the Android abstract socket `hk-map-journal-<uid>`. It accepts only that UID. The [client](../src/dev/hkmap/companion/JournalReader.java) checks the peer is Android shell (UID 2000). No external service receives player data.
 
-While the journal is visible the app requests its field list for the slot in `Live_<timestamp>_<profile>` every five seconds on a background thread. The [reader](../tools/journal/read.go) checks file type, size, timestamps, slot and game version. It returns `HKJ1`, slot and modification time, one scalar per line, then a dot on its own line. The [parser](../src/dev/hkmap/companion/JournalSnapshot.java) bounds the response and rejects partial or duplicate fields. A session change drops the snapshot. The overlay keeps rendering the map underneath the journal, preserving the route and viewport.
+While the journal is visible the app requests its field list for the slot in `Live_<timestamp>_<profile>` every five seconds on a background thread. The [reader](../tools/journal/read.go) checks file type, size, timestamps, slot and game version. It returns `HKJ1`, slot and modification time, one scalar per line, then a dot on its own line. The [parser](../src/dev/hkmap/companion/JournalSnapshot.java) bounds the response and rejects partial or duplicate fields. A session change drops the snapshot. The overlay preserves the map, route and viewport when opening the journal.
 
 ## Requirements
 
-| Item | Required for the tested setup |
-| --- | --- |
-| Thor | AYN Thor with its lower display enabled, Android 13 or later, USB debugging, and the built-in Odin Controller. |
-| Game | Your own Switch copy of Hollow Knight `1.3.2.9`, Program ID `0100633007D48000`, main Build ID `155C8506C654FB4DB14CC3AA668D029E`. |
-| Emulator | Stock Android Eden `1f6734c` with the native CPU layout used for verification. Its runtime must load the four matching module patches and expose its Eden log to the ADB shell. |
-| Save | An owned area map. Equip Wayward Compass to display the live marker. |
-| Workstation | ADB, JDK 17, Android SDK platform 35 and build tools 35.0.0, Python 3, Clang, `llvm-objcopy`, `llvm-readelf`, and Go 1.21 or later. |
+The [installation guide](../agent-setup.md#requirements) lists runtime requirements, build tools and supported executable IDs. The Android package is `dev.hkmap.atlas`. Java classes stay in the `dev.hkmap.companion` namespace. Setup resolves the installed package UID and passes it to the reader. The old development app has its own UID.
 
-The Program ID identifies the title across updates.
-The Build IDs identify exact Switch executables, separate from Eden's version.
-A new game executable needs revalidated code and object offsets.
-The controller name, L1/L3 input codes `310` and `317`, and loopback ports are fixed.
-The relay discovers the event device number at runtime.
-The Eden package path below is for the tested package.
-The relay accepts the image log path through `HK_MAP_EDEN_IMAGE_LOG`.
+The title and four executable IDs guard offsets in a specific Switch build. A different game executable needs a fresh validation of code and object offsets. Ports and record formats are shared by the three components. Gamepad support uses Linux L1 and L3 codes 310 and 317. The [input selector](../tools/live/relay.go#L517) discovers the event number. Setup passes `HK_MAP_CONTROLLER` and the selected package’s `HK_MAP_EDEN_IMAGE_LOG` to the relay.
 
 ## Build and run the native map
 
-### 1. Build on the workstation
-
-Open the root of your copy of the [HK Map repository](https://github.com/alam-zishan/hk-map).
-Set `ANDROID_SDK_ROOT` and put the JDK and LLVM tools on `PATH` first.
-
-```sh
-sh build.sh
-python3 tools/live/build-patch.py --capture-compass
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/hk-map-relay tools/live/relay.go
-```
-
-This produces `build/hk-map-debug.apk`, `build/hk-map-relay`, and four IPS files in `build/capture-compass/HK Map Live/exefs/`.
-The APK uses a local development signing key.
-Keep that key to install future builds over the same app.
-
-### 2. Check the Thor and the game
-
-Connect the Thor, accept its USB debugging prompt, and run the model check.
-Replace `YOUR_SERIAL` with the serial from `adb devices -l`.
-Keep using the same shell for the following commands.
-
-```sh
-adb devices -l
-SERIAL=YOUR_SERIAL
-adb -s "$SERIAL" shell getprop ro.product.model
-adb -s "$SERIAL" shell getprop ro.build.version.release
-```
-
-In the verified Eden build, long-press the Hollow Knight library tile and open **Info** to check the Program ID.
-Apply and verify **Accurate** GPU Mode in [Hollow Knight's per-game settings](../agent-setup.md#1-check-the-device-and-game).
-Check the main executable Build ID in the log from a normal launch.
-Use the IDs in the [requirements](#requirements) to confirm the game before installing the patch.
-
-```sh
-EDEN_FILES=/sdcard/Android/data/dev.eden.eden_emulator/files
-adb -s "$SERIAL" shell cat "$EDEN_FILES/log/eden_log.txt" |
-  grep -Ei 'build.?id|0100633007D48000|155C8506C654FB4DB14CC3AA668D029E'
-```
-
-### 3. Install the APK, relay, and patches
-
-Close Hollow Knight before you copy the patches.
-For an upgrade, back up any previous HK Map files and disable any earlier HK Map variant in Eden.
-Run `adb -s "$SERIAL" shell pidof hk-map-relay` and stop any old relay with `adb -s "$SERIAL" shell kill PID`, using the reported PID.
-Use one matching set of four IPS files.
-
-```sh
-ADDON="$EDEN_FILES/load/0100633007D48000/HK Map Live/exefs"
-adb -s "$SERIAL" install -r build/hk-map-debug.apk
-adb -s "$SERIAL" push build/hk-map-relay /data/local/tmp/hk-map-relay
-adb -s "$SERIAL" shell chmod 755 /data/local/tmp/hk-map-relay
-adb -s "$SERIAL" shell "mkdir -p '$ADDON'"
-adb -s "$SERIAL" push 'build/capture-compass/HK Map Live/exefs/'*.ips "$ADDON/"
-```
-
-### 4. Start the app and the relay
-
-Open **HK Map Atlas**, turn on **Enable bottom-screen map**, and select **Open on bottom screen**.
-Grant **Display over other apps** when Android asks, then select **Open on bottom screen** again.
-Check for an existing relay process before starting another.
-Start the relay before loading a save so it can see new image records from the beginning of the game session.
-
-```sh
-if ! adb -s "$SERIAL" shell pidof hk-map-relay; then
-  adb -s "$SERIAL" shell "HK_MAP_EDEN_IMAGE_LOG='$EDEN_FILES/log/eden_log.txt' nohup /data/local/tmp/hk-map-relay </dev/null >/data/local/tmp/hk-map-relay.log 2>&1 &"
-fi
-adb -s "$SERIAL" shell pidof hk-map-relay
-```
-
-Open Hollow Knight in Eden and load a save in a supported area with the map and Wayward Compass.
-Resume Eden if needed. When the map is unpinned, hold L1, click L3, then release L1.
-Walk or jump and verify that the lower marker updates.
-Check Follow, Reset, and L3 unpin.
-Restart the relay and [journal reader](../agent-setup.md#start-the-field-journal) after a Thor reboot.
-Start HK Map again if its service has stopped.
+Use the [release archive](quick-start.md) to play or [build from source](../agent-setup.md#build-from-source) for development. Start the helpers before launching the game. Follow the [journal instructions](../agent-setup.md#start-the-field-journal) for multiple Eden users or to skip save access.
 
 ## Verify and diagnose
 
-```sh
-go test tools/live/relay.go tools/live/relay_test.go
-go test tools/journal/read.go tools/journal/read_test.go
-adb -s "$SERIAL" shell cat /data/local/tmp/hk-map-relay.log
-```
-
-`sh build.sh` runs the companion tests as part of the APK build.
-The Java tests cover the pin state, viewport controls, and image receiver.
-The Go tests cover position parsing and image assembly.
-Live verification also checks controller input and Eden's behavior across room loads. [Test history](../work-explanation.md)
-
-| Symptom | What to check |
-| --- | --- |
-| The map never opens | Check the enable switch, overlay permission, relay PID, and the relay log for `Reading Odin Controller` and `Connected to HK Map`. |
-| The room trail opens | Check that you installed the four IPS files from the `capture-compass` build. |
-| **Waiting for area map** persists | Check that all four patches are enabled, the relay has the correct image log path, and it started before the game rendered the area. Restart the game after the relay is ready. |
-| **No map for this area** | Check area support and map ownership in the save. |
-| The image appears without a marker | Equip Wayward Compass and move to a room the game can place on the map. |
-
-To remove HK Map from play, close the game and disable **HK Map Live** in Eden's Hollow Knight add-ons.
-Turn off **Enable bottom-screen map** and stop the relay by its PID.
+Run the [device checks](../agent-setup.md#check-the-atlas), compare [captures with the active save](../FEATURES.md#how-to-verify-capture), then test a doorway with the map pinned. See [performance measurements](performance.md) for comparable workloads and [development history](../work-explanation.md) for earlier prototypes.

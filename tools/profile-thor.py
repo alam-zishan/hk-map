@@ -13,8 +13,8 @@ EDEN = 'dev.eden.eden_emulator'
 KGSL = '/sys/class/kgsl/kgsl-3d0'
 
 
-def processes(ps, package):
-    names = {EDEN: 'eden', package: 'atlas', 'hk-map-relay': 'relay',
+def processes(ps, package, eden=EDEN):
+    names = {eden: 'eden', package: 'atlas', 'hk-map-relay': 'relay',
              'hk-map-journal': 'journal', 'surfaceflinger': 'compositor'}
     rows = [line.split(None, 2) for line in ps.splitlines()[1:] if line.strip()]
     result = {}
@@ -39,12 +39,12 @@ def memory(dump):
                 graphics=int(re.search(r'Graphics:\s*(\d+)', dump)[1]))
 
 
-def sample_script(pids, layers, seconds):
+def sample_script(pids, layers, seconds, gpu=True):
     # One ADB shell. Keep samples closer than the 128-frame compositor history.
     commands = ['set -e', 'i=0', f'while [ "$i" -le {seconds} ]; do',
                 'echo SAMPLE', 'cat /proc/uptime',
                 'cat ' + ' '.join(f'/proc/{pid}/stat' for pid in pids.values()),
-                f'cat {KGSL}/gpubusy {KGSL}/gpuclk']
+                f'cat {KGSL}/gpubusy {KGSL}/gpuclk' if gpu else 'echo unavailable']
     for layer, name in layers.items():
         commands += ['echo ' + layer, 'dumpsys SurfaceFlinger --latency ' + shlex.quote(name)]
     commands += ['i=$((i+1))', f'if [ "$i" -le {seconds} ]; then sleep 1; fi', 'done']
@@ -64,8 +64,12 @@ def decode(raw, pids, layers):
                 raise ValueError('process changed during run')
             fields = row.rsplit(')', 1)[1].split()
             cpu[name] = int(fields[11]) + int(fields[12])  # utime + stime
-        busy, total = map(int, next(lines).split())
-        clock = int(next(lines))
+        reading = next(lines)
+        if reading == 'unavailable':
+            busy = total = clock = None
+        else:
+            busy, total = map(int, reading.split())
+            clock = int(next(lines))
         layer = None
         for row in lines:
             if row in frames:
@@ -84,7 +88,9 @@ def summarize(samples, frames, hz, mem):
     duration = end - start
     if duration <= .1 or hz <= 0:
         raise ValueError('invalid elapsed time or clock rate')
-    if any(total <= 0 or not 0 <= busy <= total for _, _, busy, total, _ in samples[1:]):
+    gpu = any(s[3] is not None for s in samples[1:])
+    if gpu and any(total is None or total <= 0 or not 0 <= busy <= total
+                   for _, _, busy, total, _ in samples[1:]):
         raise ValueError('GPU counter inactive or invalid. Check both displays and resume Eden.')
     cpu = {p: (last[p] - ticks) * 100 / hz / duration for p, ticks in first.items()}
     measured = [p for p in cpu if p != 'compositor']
@@ -107,16 +113,18 @@ def summarize(samples, frames, hz, mem):
     readings = samples[1:]
     report['device'] = dict(seconds=round(duration, 2),
                             gpu_busy_pct=round(100 * sum(s[2] for s in readings) /
-                                               sum(s[3] for s in readings), 2),
-                            gpu_mean_mhz=round(statistics.mean(s[4] for s in readings) / 1e6, 2))
+                                               sum(s[3] for s in readings), 2) if gpu else None,
+                            gpu_mean_mhz=round(statistics.mean(s[4] for s in readings) / 1e6, 2) if gpu else None)
     return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('-s', '--serial', default=os.environ.get('SERIAL'))
+    parser.add_argument('-s', '--serial', default=os.environ.get('SERIAL') or os.environ.get('ANDROID_SERIAL'))
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--package', default='dev.hkmap.atlas')
+    parser.add_argument('--eden-package', default=os.environ.get('EDEN_PACKAGE', EDEN))
+    parser.add_argument('--no-gpu', action='store_true', help='Skip Adreno counters')
     args = parser.parse_args()
     if not args.serial or args.seconds < 2:
         parser.error('set SERIAL and sample for at least 2 seconds')
@@ -124,10 +132,10 @@ def main():
     def shell(command):
         return subprocess.check_output(['adb', '-s', args.serial, 'shell', command], text=True)
 
-    pids = processes(shell('ps -A -o PID,PPID,NAME'), args.package)
+    pids = processes(shell('ps -A -o PID,PPID,NAME'), args.package, args.eden_package)
     layers = {}
     for name in shell('dumpsys SurfaceFlinger --list').splitlines():
-        if name.startswith('SurfaceView[' + EDEN + '/') and '(BLAST)#' in name:
+        if name.startswith('SurfaceView[' + args.eden_package + '/') and '(BLAST)#' in name:
             layers['eden'] = name
         elif name.startswith('HK Map#') and 'atlas' in pids:
             layers['atlas'] = name
@@ -135,7 +143,9 @@ def main():
         raise ValueError('no active Eden surface. Check that the game is open.')
     hz = int(shell('getconf CLK_TCK'))
     print('Sampling ' + ', '.join(pids) + ' ...', file=sys.stderr, flush=True)
-    raw = shell(sample_script(pids, layers, args.seconds))
+    gpu = not args.no_gpu and shell(
+        f'if [ -r {KGSL}/gpubusy ] && [ -r {KGSL}/gpuclk ]; then echo yes; fi').strip() == 'yes'
+    raw = shell(sample_script(pids, layers, args.seconds, gpu))
     samples, frames = decode(raw, pids, layers)
     if len(samples) != args.seconds + 1:
         raise ValueError('incomplete measurements')
