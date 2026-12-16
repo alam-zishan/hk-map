@@ -1,6 +1,8 @@
 # HK Map Atlas 0.8.0
 
-**[Download the tested ZIP](https://raw.githubusercontent.com/alam-zishan/hk-map/refs/heads/codex/eden-kit-0.8.0/HK-Map-Atlas.zip)** · [SHA-256](https://raw.githubusercontent.com/alam-zishan/hk-map/refs/heads/codex/eden-kit-0.8.0/HK-Map-Atlas.zip.sha256) · [Source and licenses](https://github.com/alam-zishan/hk-map/tree/294a48a5a5e29a201a17c52f17885c489bfa9ce5)
+**[Download the tested ZIP](https://raw.githubusercontent.com/alam-zishan/hk-map/refs/heads/codex/eden-kit-0.8.0/HK-Map-Atlas.zip)** · [SHA-256](https://raw.githubusercontent.com/alam-zishan/hk-map/refs/heads/codex/eden-kit-0.8.0/HK-Map-Atlas.zip.sha256) · [Source and licenses](https://github.com/alam-zishan/hk-map/tree/489d402f73853d57f38e4e7ad29325f13a76bda0)
+
+This build includes direct map transfers for long sessions and bench updates. The Mac, Windows or Linux computer runs the installer. The game and Atlas run together on Android.
 
 Play Hollow Knight in Eden with a live map and Field Journal on a second Android display. The complete kit contains an Android app, an Eden add-on, two small Android programs and a setup script. **Use the whole kit.** Importing only the IPS files into Eden will not display the map.
 
@@ -28,12 +30,12 @@ Keep the extracted folder. Before launching Hollow Knight, run `python3 setup.py
 - Run `python3 setup.py --help` for device, display, Eden package, save user and controller options. Use `--controller off` for touch only. When a controller is ambiguous, automatic input can remain disabled.
 - With no existing save, play until the first save, then run `setup.py start` using the Python command above. Multiple Eden users need `--eden-user` for saved journal details. Use `--no-journal` to skip save access entirely. Live map operation is independent.
 - A previous development APK may be signed differently. Back up any custom settings you need and remove only **HK Map Atlas** before installing the release. Do not uninstall Eden. Reinstalling Atlas resets its preferences, pins and in-memory trails.
-- If a log is missing or IDs do not match, repeat step 2. Do not rename patches to fit another version. On a blank map, check map ownership, the active add-on, the second display and Eden's play button. After a long session, save and restart Eden if its log stops growing.
+- If a log is missing or IDs do not match, repeat step 2. Do not rename patches to fit another version. On a blank map, check map ownership, the active add-on, the second display and Eden's play button. If a bench update leaves the map waiting, check that both the relay and the game add-on include the direct image fix. Older builds may require saving and restarting Eden when its log fills.
 
 ## Data and removal
 
 Setup uses ADB shell access to install the app, allow its overlay, place four patches under the selected game's **HK Map Live** directory and run the helpers. The relay reads local position packets, Eden logs and compatible controller buttons. The optional journal reads selected values from the active save, without writing to it. These programs run locally. The download includes no game, keys, saves, map captures or personal routes.
 
-To remove, save and exit the game, disable **HK Map Live** in Eden and remove only that add-on, uninstall **HK Map Atlas**, then reboot to stop the helpers. See the [setup guide](https://github.com/alam-zishan/hk-map/blob/294a48a5a5e29a201a17c52f17885c489bfa9ce5/agent-setup.md) for the exact file list, troubleshooting and cleanup. Disable USB debugging when you no longer need it.
+To remove, save and exit the game, disable **HK Map Live** in Eden and remove only that add-on, uninstall **HK Map Atlas**, then reboot to stop the helpers. See the [setup guide](https://github.com/alam-zishan/hk-map/blob/489d402f73853d57f38e4e7ad29325f13a76bda0/agent-setup.md) for the exact file list, troubleshooting and cleanup. Disable USB debugging when you no longer need it.
 
 HK Map code is MIT licensed. The offline directed room table is derived from [RandomizerMod](https://github.com/homothetyhk/RandomizerMod/tree/cad3d5a7b73ed3ddf4af43795b20c23ced14bb4c) under LGPL-2.1. See `assets/LICENSE-RandomizerMod.txt` and `tools/prepare-passages.py`. Hollow Knight belongs to its rights holders. This is an independent fan project.
