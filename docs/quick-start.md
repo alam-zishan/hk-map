@@ -26,7 +26,7 @@ Keep the extracted folder. Before launching Hollow Knight, run `python3 setup.py
 - Run `python3 setup.py --help` for device, display, Eden package, save user and controller options. Use `--controller off` for touch only. When a controller is ambiguous, automatic input can remain disabled.
 - With no existing save, play until the first save, then run `setup.py start` using the Python command above. Multiple Eden users need `--eden-user` for saved journal details. Use `--no-journal` to skip save access entirely. Live map operation is independent.
 - A previous development APK may be signed differently. Back up any custom settings you need and remove only **HK Map Atlas** before installing the release. Do not uninstall Eden. Reinstalling Atlas resets its preferences, pins and in-memory trails.
-- If a log is missing or IDs do not match, repeat step 2. Do not rename patches to fit another version. On a blank map, check map ownership, the active add-on, the second display and Eden's play button. After a long session, save and restart Eden if its log stops growing.
+- If a log is missing or IDs do not match, repeat step 2. Do not rename patches to fit another version. On a blank map, check map ownership, the active add-on, the second display and Eden's play button. If a bench update leaves the map waiting, check that both the relay and the game add-on include the direct image fix. Older builds may require saving and restarting Eden when its log fills.
 
 ## Data and removal
 

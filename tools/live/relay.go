@@ -33,6 +33,8 @@ const (
 	prefix          = "HKMAP/2\t" + gameHeader
 	maxCaptureBytes = 1024 * 1024
 	captureChunk    = 384
+	directChunk     = 8 * captureChunk // One paced capture_drain per game frame.
+	directHeader    = 24
 	imageCacheSize  = 14
 	areaZoneLimit   = 256 // This registry is for discovery logs only.
 )
@@ -242,11 +244,7 @@ type captureReceiver struct {
 func (receiver *captureReceiver) update(line string) (guestUpdate, bool) {
 	if fields := logFields(line, "HKMAP-CAPTURE/1 "); len(fields) != 0 {
 		snapshot, ok := parseMapSnapshot(fields)
-		previous := receiver.snapshot
-		if snapshot.frame < previous.frame || snapshot.tile != previous.tile || !snapshot.sameOwnedMap(previous) {
-			receiver.image = nil
-		}
-		receiver.snapshot = snapshot
+		receiver.observe(snapshot)
 		return guestUpdate{snapshot: &snapshot}, ok
 	}
 	if fields := logFields(line, "HKMAP-PNG/1 "); len(fields) != 0 {
@@ -256,6 +254,35 @@ func (receiver *captureReceiver) update(line string) (guestUpdate, bool) {
 	}
 	sample, ok := parsePosition(line)
 	return guestUpdate{position: &sample}, ok
+}
+
+func (receiver *captureReceiver) observe(next mapSnapshot) {
+	previous := receiver.snapshot
+	if next.frame < previous.frame || next.tile != previous.tile || !next.sameOwnedMap(previous) {
+		receiver.image = nil
+	}
+	receiver.snapshot = next
+}
+
+// The game mirrors one burst of PNG bytes before publishing the next position.
+// Never combine pieces from the file and UDP, even when the same frame is retried.
+func (receiver *captureReceiver) receiveDirect(packet []byte) []byte {
+	if len(packet) <= directHeader || string(packet[:4]) != "HMP2" {
+		return nil
+	}
+	word := binary.LittleEndian.Uint32
+	frame, offset, total := word(packet[4:]), word(packet[8:]), word(packet[12:])
+	revision, generation := word(packet[16:]), word(packet[20:])
+	slot := generation >> 24
+	s := receiver.snapshot
+	if !s.owned || slot == 0 || slot > imageCacheSize || revision != s.version ||
+		generation&0xffffff != s.epoch || (s.tile != 0 && slot != s.tile) ||
+		(s.tile == 0 && s.root != 0x78+8*slot) || offset%directChunk != 0 ||
+		total < 33 || total > maxCaptureBytes || offset >= total ||
+		len(packet)-directHeader != min(directChunk, int(total-offset)) {
+		return nil
+	}
+	return receiver.appendPNG(frame, offset, total, packet[directHeader:])
 }
 
 func (receiver *captureReceiver) receivePNG(fields []string) []byte {
@@ -273,6 +300,10 @@ func (receiver *captureReceiver) receivePNG(fields []string) []byte {
 	if err != nil || len(chunk) != min(captureChunk, int(total-offset)) {
 		return nil
 	}
+	return receiver.appendPNG(frame, offset, total, chunk)
+}
+
+func (receiver *captureReceiver) appendPNG(frame, offset, total uint32, chunk []byte) []byte {
 	if offset == 0 {
 		if frame != receiver.snapshot.frame {
 			return nil
@@ -331,7 +362,7 @@ func hasVisibleDetails(picture image.Image) bool {
 	return false
 }
 
-func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
+func watchPositions(ctx context.Context, updates, images chan<- guestUpdate) {
 	listener, err := net.ListenPacket("udp4", positionAddress)
 	if err != nil {
 		log.Printf("Eden position socket: %v", err)
@@ -340,7 +371,9 @@ func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
 	defer listener.Close()
 	cancelClose := context.AfterFunc(ctx, func() { listener.Close() })
 	defer cancelClose()
-	var buffer [512]byte
+	var buffer [directHeader + directChunk + 1]byte // Reject oversized datagrams even when truncated.
+	var receiver captureReceiver
+	var peer *net.UDPAddr
 	for {
 		length, source, err := listener.ReadFrom(buffer[:])
 		if err != nil {
@@ -349,14 +382,34 @@ func watchPositions(ctx context.Context, updates chan<- guestUpdate) {
 			}
 			return
 		}
+		addr := source.(*net.UDPAddr)
+		if bytes.HasPrefix(buffer[:length], []byte("HMP2")) {
+			if peer != nil && addr.AddrPort() == peer.AddrPort() {
+				if image := receiver.receiveDirect(buffer[:length]); image != nil {
+					// An image never advances the player or refreshes a stale position.
+					snapshot := receiver.snapshot
+					select {
+					case images <- guestUpdate{snapshot: &snapshot, image: image, direct: true}:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+			continue
+		}
 		payload, prefixed := bytes.CutPrefix(buffer[:length], []byte("\nHKMAP-CAPTURE/1 "))
-		if length == len(buffer) || !prefixed {
+		if length >= 512 || !prefixed {
 			continue
 		}
 		next, ok := parseMapSnapshot(strings.Fields(string(payload)))
 		if !ok {
 			continue
 		}
+		if peer == nil || addr.AddrPort() != peer.AddrPort() {
+			receiver = captureReceiver{}
+			peer = addr
+		}
+		receiver.observe(next)
 		select {
 		case updates <- guestUpdate{snapshot: &next, direct: true, requestImage: func(frame uint32) {
 			var request [8]byte
@@ -996,13 +1049,12 @@ func main() {
 	updates := make(chan guestUpdate, 1)
 	logReaderDone := make(chan struct{})
 	go watchGame(ctx, updates, logReaderDone)
-	go watchPositions(ctx, updates)
-	var fileImages chan guestUpdate
+	completedImages := make(chan guestUpdate, 1)
+	go watchPositions(ctx, updates, completedImages)
 	imageLog := os.Getenv("HK_MAP_EDEN_IMAGE_LOG")
 	resume := os.Getenv("HK_MAP_RESUME_IMAGES") == "1"
 	if imageLog != "" && !resume {
-		fileImages = make(chan guestUpdate, 1)
-		go watchImageLog(ctx, imageLog, fileImages, false)
+		go watchImageLog(ctx, imageLog, completedImages, false)
 	}
 
 	var sample position
@@ -1022,6 +1074,7 @@ func main() {
 	for {
 		var newImage []byte
 		var source mapSnapshot
+		transport := "logcat"
 		select {
 		case <-ctx.Done():
 			<-logReaderDone
@@ -1031,7 +1084,11 @@ func main() {
 				log.Printf("Controller edge: L1=%t L3=%t", state.l1, state.l3)
 			}
 			// Send the edge immediately using the latest position.
-		case update := <-fileImages:
+		case update := <-completedImages:
+			transport = "file"
+			if update.direct {
+				transport = "udp"
+			}
 			if snapshot.sameOwnedMap(*update.snapshot) {
 				newImage = update.image
 				source = *update.snapshot
@@ -1115,8 +1172,7 @@ func main() {
 				snapshot, lastSnapshot = next, now
 				if resume && imageLog != "" && next.owned && update.direct {
 					resume = false
-					fileImages = make(chan guestUpdate, 1)
-					go watchImageLog(ctx, imageLog, fileImages, true)
+					go watchImageLog(ctx, imageLog, completedImages, true)
 				}
 				newImage = update.image
 				source = *update.snapshot
@@ -1130,13 +1186,19 @@ func main() {
 				}
 				key.area = tileNames[source.tile]
 				key.identity = areaIdentity{root: 0x78 + source.tile*8}
+			}
+			// A delayed second copy must not wipe learned rooms or redraw the guide.
+			if bytes.Equal(images.get(key), newImage) {
+				continue
+			}
+			if source.tile != 0 {
 				atlas.areas[key.identity] = &layout{world: source.placement, version: key.version, rooms: make(map[string]rect)}
 			} else {
 				sent = regionKey{}
 			}
 			images.put(key, newImage)
 			delete(sentTiles, key.identity)
-			log.Printf("Received %s map revision %x (%d bytes) root=%#x", key.area, key.version, len(newImage), key.identity.root)
+			log.Printf("Received %s map revision %x (%d bytes) root=%#x via=%s", key.area, key.version, len(newImage), key.identity.root, transport)
 		}
 		now := time.Now()
 		regional := session != ""

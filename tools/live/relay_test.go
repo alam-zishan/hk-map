@@ -435,3 +435,126 @@ func TestControllerEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestBenchUpdateWithoutDiskLog(t *testing.T) {
+	// A bench advanced the mapped-room list while the game kept running.
+	s := mapSnapshot{area: "Resting_Grounds", room: "RestingGrounds_09",
+		root: 0xd8, owned: true, epoch: 1, profile: 1, version: 0x51, frame: 0x100}
+	var receiver captureReceiver
+	receiver.observe(s)
+	before := s
+	s.version++
+	s.frame += 8
+	receiver.observe(s)
+
+	picture := image.NewNRGBA(image.Rect(0, 0, 96, 64))
+	for i := range picture.Pix {
+		picture.Pix[i] = byte((i*i + i/19) % 251)
+	}
+	var raw bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := encoder.Encode(&raw, picture); err != nil {
+		t.Fatal(err)
+	}
+	data := raw.Bytes()
+	if len(data) <= 2*directChunk || len(data)%directChunk == 0 {
+		t.Fatal("fixture must exercise a partial final packet")
+	}
+	packet := func(offset int) []byte {
+		payload := data[offset:min(offset+directChunk, len(data))]
+		p := make([]byte, directHeader+len(payload))
+		copy(p, "HMP2")
+		for i, value := range []uint32{s.frame, uint32(offset), uint32(len(data)), s.version, 12<<24 | s.epoch} {
+			binary.LittleEndian.PutUint32(p[4+i*4:], value)
+		}
+		copy(p[directHeader:], payload)
+		return p
+	}
+	var cache imageCache
+	cache.put(before.key(), []byte("earlier revision"))
+	if cache.get(s.key()) != nil {
+		t.Fatal("the old map cannot stand in for the updated map")
+	}
+	var img []byte
+	for offset := 0; offset < len(data); offset += directChunk {
+		if offset > 0 {
+			next := s
+			next.frame += uint32(offset / directChunk)
+			next.room = "RestingGrounds_05"
+			receiver.observe(next)
+		}
+		img = receiver.receiveDirect(packet(offset))
+		if offset+directChunk < len(data) && img != nil {
+			t.Fatal("published an incomplete capture")
+		}
+	}
+	if !bytes.Equal(img, data) || receiver.snapshot.room != "RestingGrounds_05" {
+		t.Fatal("a direct image must keep its bytes and the latest position")
+	}
+	cache.put(s.key(), img)
+	if cache.get(before.key()) != nil || !bytes.Equal(cache.get(s.key()), data) {
+		t.Fatal("the new revision did not replace the stale image")
+	}
+
+	// The same slot can be prefetched while standing in another area.
+	tile := s
+	tile.root, tile.tile, tile.area = 0xa0, 12, "Crystal_Peak"
+	receiver.observe(tile)
+	for offset := 0; offset < len(data); offset += directChunk {
+		img = receiver.receiveDirect(packet(offset))
+	}
+	if !bytes.Equal(img, data) {
+		t.Fatal("the background map did not arrive")
+	}
+
+	// A late chunk cannot complete a capture across these boundaries.
+	for _, change := range []func(*mapSnapshot){
+		func(n *mapSnapshot) { n.profile++ }, func(n *mapSnapshot) { n.epoch++ },
+		func(n *mapSnapshot) { n.version++ }, func(n *mapSnapshot) { n.owned = false },
+		func(n *mapSnapshot) { n.root = 0xa0 }, func(n *mapSnapshot) { n.tile = 1 },
+		func(n *mapSnapshot) { n.frame-- },
+	} {
+		receiver.observe(s)
+		receiver.receiveDirect(packet(0))
+		other := s
+		change(&other)
+		receiver.observe(other)
+		if receiver.image != nil {
+			t.Fatal("partial image survived a map or save change")
+		}
+	}
+	receiver.observe(s)
+	for _, index := range []int{0, 4, 8, 15, 16, 20, 23} {
+		p := packet(0)
+		p[index] ^= 1
+		if receiver.receiveDirect(p) != nil || receiver.image != nil {
+			t.Fatalf("accepted a mismatched header at byte %d", index)
+		}
+	}
+	for _, short := range [][]byte{nil, packet(0)[:20], packet(0)[:directHeader+2], append(packet(0), 1)} {
+		if receiver.receiveDirect(short) != nil || receiver.image != nil {
+			t.Fatal("accepted a truncated or oversize packet")
+		}
+	}
+	receiver.receiveDirect(packet(0))
+	wrongLength := packet(directChunk)
+	wrongLength[12] ^= 1
+	receiver.receiveDirect(wrongLength)
+	if receiver.image != nil {
+		t.Fatal("received inconsistent image lengths")
+	}
+	receiver.receiveDirect(packet(0))
+	receiver.receiveDirect(packet(2 * directChunk))
+	if receiver.image != nil {
+		t.Fatal("a missing packet must discard the partial image")
+	}
+	for offset := 0; offset < len(data); offset += directChunk {
+		p := packet(offset)
+		if offset == directChunk {
+			p[directHeader] ^= 1
+		}
+		if receiver.receiveDirect(p) != nil {
+			t.Fatal("accepted a corrupt PNG")
+		}
+	}
+}

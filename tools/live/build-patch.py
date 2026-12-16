@@ -215,7 +215,7 @@ def build_project_payload(clang, objcopy, folder, visuals, compass):
     code += marker
     if SDK_PADDING + len(code) > SDK_PADDING_END:
         raise ValueError(f"Projection needs {len(code)} of {SDK_PADDING_END - SDK_PADDING} bytes")
-    return code, marker_base + symbols["project_marker"]
+    return code, marker_base + symbols["project_marker"], calls.get(0x84)
 
 
 def build_render_payload(clang, objcopy, folder):
@@ -263,11 +263,13 @@ def main():
     args.objcopy = llvm_tool("llvm-objcopy", args.objcopy)
     args.clang = llvm_tool("clang", args.clang, args.objcopy)
     pinned = args.capture_pinned or args.capture_compass
-    trace_capture = args.capture_probe or args.capture_paced or pinned
+    # Keep render-stage debug strings in the probes. The live build uses
+    # that space for the direct copy and still logs the PNG fallback.
+    trace_capture = args.capture_probe or args.capture_paced or args.capture_pinned
     visuals = args.capture_visuals or args.capture_mask_probe or args.capture_layer_probe or args.capture_camera_probe
     hidden = args.capture_hidden or args.capture_project or visuals
     project_mode = args.capture_project or visuals or pinned
-    capture = args.capture_lookup or trace_capture or args.capture_feed or hidden or args.socket_probe or args.capture_guard
+    capture = args.capture_lookup or trace_capture or args.capture_compass or args.capture_feed or hidden or args.socket_probe or args.capture_guard
     publish_capture = args.capture_feed or hidden or project_mode
     paced = args.capture_paced or project_mode
     project = None
@@ -307,7 +309,7 @@ def main():
             command.append("-DHK_MAP_CAPTURE_PROJECT")
             if visuals:
                 command.append("-DHK_MAP_CAPTURE_VISUALS")
-            project, project_entry = build_project_payload(args.clang, args.objcopy, Path(temporary), visuals, args.capture_compass)
+            project, project_entry, publish_entry = build_project_payload(args.clang, args.objcopy, Path(temporary), visuals, args.capture_compass)
         if args.capture_mask_probe:
             command.append("-DHK_MAP_CAPTURE_WIDE_MASK")
         if args.capture_layer_probe:
@@ -355,10 +357,11 @@ def main():
         calls[0x77] = SDK_STATE_ENTRY + 8
         calls[0x58] = DEBUG_LOG
     if args.capture_compass:
-        for index in (0x21, 0x55, *range(0x23, 0x2f)):
+        for index in (0x21, *range(0x23, 0x2f)):
             del calls[index]
         del calls[0x22]
         calls[0x89] = tile_entry
+        calls[0x8A] = publish_entry
         calls[0x81] = render_entry
         calls[0x52] = 0x6F2BA0
         calls[0x83] = DEBUG_LOG
