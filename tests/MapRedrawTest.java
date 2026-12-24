@@ -44,6 +44,12 @@ public final class MapRedrawTest {
         check(shaded, sample("Mines_18", .25, .5,
                 new NativeState(KEY, true, 1, "Mines_11", new RegionMap.Point(.5, .6))), true, "Shade moved");
         check(shaded, baseline, true, "Shade disappeared");
+        NativeState unowned = new NativeState(new RegionMap.Key("Live_1_1", "Unknown", "1"), false, 1, null, null);
+        Frame stag = sample(MapSession.STAG_TRAVEL_SCENE, Double.NaN, Double.NaN, unowned);
+        check(baseline, stag, true, "Entering Stagways redraws");
+        check(stag, sample(MapSession.STAG_TRAVEL_SCENE, Double.NaN, Double.NaN, unowned),
+                false, "Repeated Stagways heartbeats do not force extra region resets");
+        check(stag, baseline, true, "Arriving from Stagways redraws");
         System.out.println("Regional redraw checks passed.");
     }
 }

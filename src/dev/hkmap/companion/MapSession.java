@@ -16,6 +16,7 @@ final class MapSession {
     static final long TRAIL_AGE = TimeUnit.SECONDS.toNanos(18);
     static final String PROGRAM_ID = "0100633007D48000";
     static final String BUILD_ID = "155C8506C654FB4DB14CC3AA668D029E";
+    static final String STAG_TRAVEL_SCENE = "Cinematic_Stag_travel";
     static final String ENABLED_KEY = "enabled." + PROGRAM_ID;
     static final int TIMEOUT_MS = 1500;
     private static final long TIMEOUT = TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
@@ -155,6 +156,14 @@ final class MapSession {
 
     static boolean validArea(String value) {
         return !value.isBlank() && AREA_ID.matcher(value).matches();
+    }
+
+    static boolean isStagTravel(Frame frame) {
+        return frame != null && STAG_TRAVEL_SCENE.equals(frame.room());
+    }
+
+    static String frameTitle(Frame frame) {
+        return isStagTravel(frame) ? "Stagways" : areaLabel(frame.area());
     }
 
     static String areaLabel(String area) {

@@ -94,6 +94,14 @@ public final class MapTest {
                         && MapSession.areaLabel("  ROYAL__waterways ").equals("Royal Waterways")
                         && MapSession.areaLabel("Room_Tram").equals("Tram"),
                 "Display labels normalize area names");
+        MapSession.Frame stagFrame = regional("Save1", MapSession.STAG_TRAVEL_SCENE, "-", "-", 2, false, 1, "-\t-\t-");
+        MapSession.Frame normalFrame = regional("Save1", "Room_Town_Stag_Station", "0.3", "0.4", 2, true, 1, "-\t-\t-");
+        require(MapSession.isStagTravel(stagFrame)
+                        && MapSession.frameTitle(stagFrame).equals("Stagways")
+                        && !MapSession.isStagTravel(normalFrame)
+                        && MapSession.frameTitle(normalFrame).equals("Crossroads")
+                        && !MapSession.isStagTravel(null),
+                "Stag travel scene switches the header to Stagways");
 
         RegionMap.Bounds artwork = new RegionMap.Bounds(0.12, 0.11, 0.72, 0.49);
         RegionMap.Viewport fitted = RegionMap.Viewport.fit(1144, 808, 1920, 1080, artwork);
