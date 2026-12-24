@@ -9,6 +9,7 @@ import android.view.View;
 /** Original ink marks for the margins of the field journal. */
 final class JournalGlyph extends View {
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
     private final String mark;
     private final int ink;
 
@@ -20,106 +21,234 @@ final class JournalGlyph extends View {
         pen.setStrokeCap(Paint.Cap.ROUND);
     }
 
+    private void diamond(Canvas c, float x, float y, float r) {
+        path.rewind();
+        path.moveTo(x, y - r * 1.25f);
+        path.lineTo(x + r, y);
+        path.lineTo(x, y + r * 1.25f);
+        path.lineTo(x - r, y);
+        path.close();
+        c.drawPath(path, pen);
+    }
+
     @Override protected void onDraw(Canvas c) {
+        c.save();
         c.translate(getWidth() * .5f, getHeight() * .5f);
         float scale = Math.min(getWidth(), getHeight()) / 32f;
         c.scale(scale, scale);
         pen.setStyle(Paint.Style.STROKE);
-        pen.setStrokeWidth(1.5f);
+        pen.setStrokeWidth(1.45f);
         pen.setColor(ink);
         switch (mark) {
             case "Collapse", "Expand" -> {
-                c.drawRoundRect(-12,-10,12,10,3,3,pen);
-                c.drawLine(-5,-9,-5,9,pen);
+                c.drawRoundRect(-12, -10, 12, 10, 3, 3, pen);
+                c.drawLine(-4.5f, -9.5f, -4.5f, 9.5f, pen);
+                pen.setStrokeWidth(1.1f);
+                c.drawLine(-9.5f, -5, -7, -5, pen);
+                c.drawLine(-9.5f, 0, -7, 0, pen);
+                c.drawLine(-9.5f, 5, -7, 5, pen);
+                pen.setStrokeWidth(1.5f);
                 int direction = mark.equals("Collapse") ? -1 : 1;
-                c.drawLine(3-2*direction,-4,3+2*direction,0,pen);
-                c.drawLine(3+2*direction,0,3-2*direction,4,pen);
+                c.drawLine(3.5f - 2.3f * direction, -4.2f, 3.5f + 2.3f * direction, 0, pen);
+                c.drawLine(3.5f + 2.3f * direction, 0, 3.5f - 2.3f * direction, 4.2f, pen);
             }
             case "Progress" -> {
-                c.drawCircle(0,0,11,pen);
-                c.drawCircle(0,0,7,pen);
-                c.drawCircle(0,0,2,pen);
-                c.drawLine(0,0,9,-10,pen);
-                c.drawLine(9,-10,9,-13,pen);
-                c.drawLine(9,-10,12,-10,pen);
+                // Concentric astrolabe rings with cardinal notches and fletched arrow.
+                c.drawCircle(0, 0, 11.2f, pen);
+                pen.setStrokeWidth(1.15f);
+                c.drawCircle(0, 0, 6.8f, pen);
+                for (int i = 0; i < 4; i++) {
+                    c.drawLine(0, -13.2f, 0, -11.2f, pen);
+                    c.rotate(90);
+                }
+                pen.setStyle(Paint.Style.FILL);
+                c.drawCircle(0, 0, 2.2f, pen);
+                pen.setStyle(Paint.Style.STROKE);
+                pen.setStrokeWidth(1.45f);
+                c.drawLine(0, 0, 10.5f, -10.5f, pen);
+                // Fletching feathers at arrow tail.
+                c.drawLine(7.5f, -7.5f, 7.5f, -12.2f, pen);
+                c.drawLine(7.5f, -7.5f, 12.2f, -7.5f, pen);
+                c.drawLine(10.2f, -10.2f, 10.2f, -13.4f, pen);
+                c.drawLine(10.2f, -10.2f, 13.4f, -10.2f, pen);
             }
             case "Knight" -> {
-                c.drawOval(-8, -11, 8, 10, pen);
-                c.drawLine(0, -6, 0, 12, pen);
-                c.drawArc(-8, -10, 8, 0, 0, 180, false, pen);
-                for (int i : new int[]{-1,1}) {
-                    c.drawLine(i*6, -7, i*11, -11, pen);
-                    c.drawLine(i*7, 3, i*12, 7, pen);
-                    c.drawLine(i*7, -1, i*12, -3, pen);
+                // The Knight's iconic horned Hallownest mask with draped cloak collar.
+                path.rewind();
+                path.moveTo(-7.5f, -1.5f);
+                path.cubicTo(-11.8f, -6, -7.8f, -12.2f, -3.2f, -12.2f);
+                path.cubicTo(-6.2f, -9.5f, -6.8f, -4.4f, -4, -4.2f);
+                path.quadTo(0, -3.2f, 4, -4.2f);
+                path.cubicTo(6.8f, -4.4f, 6.2f, -9.5f, 3.2f, -12.2f);
+                path.cubicTo(7.8f, -12.2f, 11.8f, -6, 7.5f, -1.5f);
+                path.cubicTo(7, 2, 7.2f, 5.2f, 4.8f, 6.8f);
+                path.quadTo(0, 9.2f, -4.8f, 6.8f);
+                path.cubicTo(-7.2f, 5.2f, -7, 2, -7.5f, -1.5f);
+                path.close();
+                c.drawPath(path, pen);
+                // Hollow eyes.
+                pen.setStyle(Paint.Style.FILL);
+                for (int i : new int[]{-1, 1}) {
+                    c.drawOval(i * 3.1f - 1.6f, -.4f, i * 3.1f + 1.6f, 4.2f, pen);
+                }
+                // Draped cloak shoulders beneath the mask.
+                pen.setStyle(Paint.Style.STROKE);
+                pen.setStrokeWidth(1.25f);
+                for (int i = 0; i < 2; i++) {
+                    c.scale(-1, 1);
+                    path.rewind();
+                    path.moveTo(4.2f, 7.2f);
+                    path.quadTo(9.5f, 8.6f, 11.2f, 12.6f);
+                    path.lineTo(5.6f, 11.4f);
+                    path.lineTo(3.2f, 13.2f);
+                    path.lineTo(0, 10.6f);
+                    c.drawPath(path, pen);
                 }
             }
             case "Abilities" -> {
+                // Monarch Wings with delicate inner wing veins and center body jewel.
                 for (int i = 0; i < 2; i++) {
-                    c.scale(-1,1);
-                    Path wing = new Path();
-                    wing.moveTo(0, 4);
-                    wing.quadTo(1, -6, 14, -11);
-                    wing.quadTo(13, -2, 5, 1);
-                    wing.quadTo(14, 0, 8, 7);
-                    wing.quadTo(4, 11, 0, 4);
-                    c.drawPath(wing, pen);
+                    c.scale(-1, 1);
+                    path.rewind();
+                    path.moveTo(1.2f, 2.5f);
+                    path.cubicTo(2, -5.5f, 8, -11.5f, 14, -11.2f);
+                    path.cubicTo(13.8f, -4.5f, 10, -1, 5.4f, 1);
+                    path.cubicTo(12.2f, 1.4f, 12.6f, 7.2f, 7.6f, 9.8f);
+                    path.quadTo(3.5f, 11, 1.2f, 4.8f);
+                    path.close();
+                    c.drawPath(path, pen);
+                    // Fine wing veins.
+                    pen.setStrokeWidth(1f);
+                    c.drawLine(3.2f, -1.2f, 10.5f, -7.2f, pen);
+                    c.drawLine(3.5f, 3.2f, 8.2f, 6.2f, pen);
+                    pen.setStrokeWidth(1.45f);
                 }
+                pen.setStyle(Paint.Style.FILL);
+                diamond(c, 0, 3, 2);
             }
             case "Inventory" -> {
-                c.drawRoundRect(-10, -6, 10, 10, 4, 4, pen);
-                c.drawArc(-5, -11, 5, -1, 180, 180, false, pen);
-                c.drawLine(-10, 0, 10, 0, pen);
-                c.drawRoundRect(-2, -2, 2, 3, 1, 1, pen);
+                // Adventurer's satchel with arched handle, flap seam, straps and diamond clasp.
+                c.drawRoundRect(-11.2f, -5.5f, 11.2f, 10.8f, 3.5f, 3.5f, pen);
+                c.drawArc(-4.8f, -11.6f, 4.8f, -1.6f, 180, 180, false, pen);
+                // Scalloped satchel flap.
+                path.rewind();
+                path.moveTo(-11.2f, -.5f);
+                path.quadTo(-5.5f, 2.2f, -2.4f, 1.5f);
+                path.moveTo(11.2f, -.5f);
+                path.quadTo(5.5f, 2.2f, 2.4f, 1.5f);
+                c.drawPath(path, pen);
+                // Vertical leather straps & brass corner marks.
+                pen.setStrokeWidth(1.1f);
+                for (int i : new int[]{-1, 1}) {
+                    c.drawLine(i * 6.5f, -5.2f, i * 6.5f, 10.4f, pen);
+                    c.drawArc(i > 0 ? 7.5f : -11.2f, 6.8f, i > 0 ? 11.2f : -7.5f, 10.8f,
+                            i > 0 ? 180 : 270, 90, false, pen);
+                }
+                // Center Hallownest diamond clasp.
+                pen.setStrokeWidth(1.3f);
+                diamond(c, 0, 1.8f, 2.5f);
             }
             case "Charms" -> {
-                c.drawCircle(0,0,11,pen);
+                // Ornate circular charm setting with trefoil petals and beaded rim.
+                c.drawCircle(0, 0, 11.4f, pen);
+                pen.setStrokeWidth(1.1f);
+                c.drawCircle(0, 0, 9.2f, pen);
+                pen.setStrokeWidth(1.3f);
                 for (int i = 0; i < 3; i++) {
-                    c.drawOval(-3,-8,3,0,pen);
+                    path.rewind();
+                    path.moveTo(0, -1.5f);
+                    path.cubicTo(-4.2f, -3.5f, -3.6f, -8.5f, 0, -9);
+                    path.cubicTo(3.6f, -8.5f, 4.2f, -3.5f, 0, -1.5f);
+                    c.drawPath(path, pen);
                     c.rotate(120);
+                }
+                pen.setStyle(Paint.Style.FILL);
+                c.drawCircle(0, 0, 2, pen);
+                for (int i = 0; i < 6; i++) {
+                    c.drawCircle(0, -13.1f, .9f, pen);
+                    c.rotate(60);
                 }
             }
             case "NPCs" -> {
-                c.drawRoundRect(-12, -10, 12, 6, 7, 7, pen);
-                c.drawLine(-2, 6, -8, 11, pen);
-                c.drawLine(-8, 11, -8, 6, pen);
+                // Hallownest ornate dialogue bubble with curved tail and diamond pips.
+                path.rewind();
+                path.moveTo(-6, -10.2f);
+                path.lineTo(6, -10.2f);
+                path.cubicTo(11.5f, -10.2f, 12.4f, -6.5f, 12.4f, -2);
+                path.cubicTo(12.4f, 2.8f, 11, 6, 6, 6);
+                path.lineTo(-1.2f, 6);
+                path.quadTo(-4.8f, 9.8f, -9.2f, 11.2f);
+                path.quadTo(-7.2f, 8.2f, -7.2f, 6);
+                path.cubicTo(-11.4f, 5.8f, -12.4f, 2.6f, -12.4f, -2);
+                path.cubicTo(-12.4f, -6.5f, -11.5f, -10.2f, -6, -10.2f);
+                path.close();
+                c.drawPath(path, pen);
+                // Delicate inner top accent line.
+                pen.setStrokeWidth(.9f);
+                c.drawLine(-5.5f, -7.8f, 5.5f, -7.8f, pen);
                 pen.setStyle(Paint.Style.FILL);
-                for (int i=-1;i<=1;i++) c.drawCircle(i*5, -2, 1.4f, pen);
+                for (int i = -1; i <= 1; i++) diamond(c, i * 5.1f, -1.6f, 1.45f);
             }
             case "Areas" -> {
-                Path fold = new Path();
-                fold.moveTo(-11, -7); fold.lineTo(-4, -10); fold.lineTo(4, -7);
-                fold.lineTo(11, -10); fold.lineTo(11, 7); fold.lineTo(4, 10);
-                fold.lineTo(-4, 7); fold.lineTo(-11, 10); fold.close();
-                c.drawPath(fold, pen);
+                // Tri-fold Hallownest parchment map with inked trail and compass pin.
+                path.rewind();
+                path.moveTo(-11.5f, -7.2f); path.lineTo(-4, -10.4f); path.lineTo(4, -7.2f);
+                path.lineTo(11.5f, -10.4f); path.lineTo(11.5f, 7.2f); path.lineTo(4, 10.4f);
+                path.lineTo(-4, 7.2f); path.lineTo(-11.5f, 10.4f); path.close();
+                c.drawPath(path, pen);
+                pen.setStrokeWidth(1.1f);
                 c.drawLine(-4, -10, -4, 7, pen);
                 c.drawLine(4, -7, 4, 10, pen);
+                // Winding inked tunnel path across the map.
+                path.rewind();
+                path.moveTo(-8.8f, 4.2f);
+                path.quadTo(-5.8f, -1.8f, -1.4f, -.5f);
+                path.quadTo(2.4f, .8f, 7.8f, -3.5f);
+                c.drawPath(path, pen);
+                pen.setStyle(Paint.Style.FILL);
+                diamond(c, 7.8f, -3.5f, 1.7f);
+                c.drawCircle(-8.8f, 4.2f, 1.2f, pen);
             }
             case "???" -> {
-                c.drawArc(-10, -6, 10, 9, 195, 150, false, pen);
-                c.drawArc(-10, -9, 10, 6, 15, 150, false, pen);
-                c.drawLine(-8, -9, 8, 9, pen);
+                c.drawArc(-10.5f, -6.5f, 10.5f, 9.5f, 195, 150, false, pen);
+                c.drawArc(-10.5f, -9.5f, 10.5f, 6.5f, 15, 150, false, pen);
+                pen.setStrokeWidth(1.1f);
+                c.drawCircle(0, 0, 3.6f, pen);
+                pen.setStrokeWidth(1.55f);
+                c.drawLine(-9, -9.5f, 9, 9.5f, pen);
             }
             case "Bosses" -> drawCrest(c);
         }
+        c.restore();
     }
 
     private void drawCrest(Canvas c) {
         int breadth = 8, crown = 12;
         for (int i = 0; i < 2; i++) {
             c.scale(-1, 1);
-            Path shell = new Path();
-            shell.moveTo(0, -4);
-            shell.quadTo(breadth, -4, breadth + 3, -crown);
-            shell.quadTo(breadth + 2, -1, breadth, 3);
-            shell.quadTo(breadth - 1, 9, 0, 11);
-            c.drawPath(shell, pen);
-            c.drawLine(4,-4,2,-11,pen);
-            c.drawLine(breadth,3,13,0,pen);
-            c.drawLine(breadth-1,6,11,9,pen);
+            path.rewind();
+            path.moveTo(0, -4.5f);
+            path.quadTo(breadth, -4.2f, breadth + 3.4f, -crown);
+            path.quadTo(breadth + 2.4f, -.8f, breadth, 3);
+            path.quadTo(breadth - 1.2f, 9.2f, 0, 11.4f);
+            c.drawPath(path, pen);
+            pen.setStrokeWidth(1.2f);
+            c.drawLine(4.2f, -4.2f, 2.2f, -11.2f, pen);
+            c.drawLine(breadth, 2.8f, 13.2f, -.4f, pen);
+            c.drawLine(breadth - 1, 6, 11.2f, 9, pen);
+            // Fierce brow ridge & angled eye.
+            c.drawLine(1.2f, -1.2f, 6.8f, -2.5f, pen);
             pen.setStyle(Paint.Style.FILL);
-            c.drawOval(2, 0, breadth - 1, 4, pen);
+            path.rewind();
+            path.moveTo(1.8f, 2.2f);
+            path.quadTo(4.2f, -.5f, 6.8f, .6f);
+            path.quadTo(5.6f, 4.5f, 1.8f, 2.2f);
+            path.close();
+            c.drawPath(path, pen);
             pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(1.45f);
         }
-        c.drawLine(0, 6, 0, 10, pen);
+        pen.setStrokeWidth(1.1f);
+        c.drawLine(0, 5.5f, 0, 10.6f, pen);
     }
 }
