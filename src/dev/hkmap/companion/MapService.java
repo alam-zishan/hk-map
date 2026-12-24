@@ -307,10 +307,11 @@ public final class MapService extends Service implements DisplayManager.DisplayL
         }
         if (view != null && (!paused || map.frame == null)) {
             MapSession.Frame frame = view.frame();
-            if (!frame.area().equals(titleArea)) {
-                titleArea = frame.area();
-                if (paused) titleBeforePause = MapSession.areaLabel(titleArea);
-                else title.setText(MapSession.areaLabel(titleArea));
+            String nextTitle = MapSession.frameTitle(frame);
+            if (!nextTitle.equals(titleArea)) {
+                titleArea = nextTitle;
+                if (paused) titleBeforePause = titleArea;
+                else title.setText(titleArea);
             }
             map.show(frame, view.pinned());
             if (pauseChanged) {
@@ -390,6 +391,8 @@ public final class MapService extends Service implements DisplayManager.DisplayL
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF bounds = new RectF();
         private final Path knightHead = KnightPanel.faceShape();
+        private final StagInk stag = new StagInk();
+        private long stagStartNanos;
         private final ArrayDeque<Point> visited = new ArrayDeque<>();
         private final LinkedHashMap<RegionMap.Key, AreaImage> bitmaps = new LinkedHashMap<>(4, 0.75f, true);
         private AreaImage bitmap;
@@ -468,9 +471,16 @@ public final class MapService extends Service implements DisplayManager.DisplayL
                 }
             }
             if (!next.equals(frame)) {
+                boolean stagTravel = MapSession.isStagTravel(next);
+                if (stagTravel) {
+                    if (!MapSession.isStagTravel(frame) || stagStartNanos == 0) stagStartNanos = System.nanoTime();
+                } else {
+                    stagStartNanos = 0;
+                }
                 if (frame == null || !next.room().equals(frame.room())) {
                     String area = MapSession.areaLabel(next.area());
-                    setContentDescription(next.roomCoordinates() ? "Live route in " + area : bitmap == null
+                    setContentDescription(stagTravel ? "Travelling the Stagways"
+                            : next.roomCoordinates() ? "Live route in " + area : bitmap == null
                             ? "Choose a map image for " + area + " in HK Map."
                             : "Map of " + area);
                 }
@@ -535,11 +545,18 @@ public final class MapService extends Service implements DisplayManager.DisplayL
                     }
                 }
             }
+            boolean stagTravel = MapSession.isStagTravel(next);
+            boolean wasStag = MapSession.isStagTravel(frame);
+            if (stagTravel) {
+                if (!wasStag || stagStartNanos == 0) stagStartNanos = System.nanoTime();
+            } else {
+                stagStartNanos = 0;
+            }
             boolean originChanged = frame == null || !frame.room().equals(next.room())
                     || Double.isNaN(frame.x()) != Double.isNaN(next.x()) || regionChanged;
             boolean lifeChanged = frame == null || frame.nativeState() == null
                     || frame.nativeState().life() != next.nativeState().life();
-            boolean locationChanged = frame == null || !frame.area().equals(next.area());
+            boolean locationChanged = frame == null || !frame.area().equals(next.area()) || stagTravel != wasStag;
             boolean stateChanged = frame == null || !next.nativeState().equals(frame.nativeState());
             boolean hadLocation = navigable;
             String oldArrow = progress == null ? null : progress.arrow();
@@ -563,7 +580,8 @@ public final class MapService extends Service implements DisplayManager.DisplayL
                 updateControls();
             }
             if (locationChanged) {
-                setContentDescription("Regional map of " + MapSession.areaLabel(next.area()));
+                setContentDescription(stagTravel ? "Travelling the Stagways"
+                        : "Regional map of " + MapSession.areaLabel(next.area()));
             }
             if (panel.getVisibility() == VISIBLE) invalidate();
         }
@@ -733,7 +751,7 @@ public final class MapService extends Service implements DisplayManager.DisplayL
 
         private void leaveWorld() {
             stopAtlas();
-            title.setText(MapSession.areaLabel(titleArea));
+            if (titleArea != null) title.setText(titleArea);
             resetViewport();
         }
 
@@ -1037,6 +1055,7 @@ public final class MapService extends Service implements DisplayManager.DisplayL
         void clear() {
             stopAtlas();
             handler.removeCallbacks(fadeTrail);
+            stagStartNanos = 0;
             trail.clear();
             latestTrail = null;
             navigable = false;
@@ -1065,6 +1084,11 @@ public final class MapService extends Service implements DisplayManager.DisplayL
                 canvas.drawText("Resume your save in Eden", getWidth() / 2f, getHeight() / 2f + dp(26), paint);
                 return;
             }
+            if (MapSession.isStagTravel(frame)) {
+                viewport = null;
+                drawStagTravel(canvas);
+                return;
+            }
             if (frame.nativeState() != null) {
                 drawRegion(canvas);
                 return;
@@ -1086,6 +1110,16 @@ public final class MapService extends Service implements DisplayManager.DisplayL
             drawBitmap(canvas);
             if (!Double.isNaN(frame.x())) {
                 drawMarker(canvas, (float) viewport.x(frame.x()), (float) viewport.y(frame.y()));
+            }
+        }
+
+        private void drawStagTravel(Canvas canvas) {
+            long now = System.nanoTime();
+            if (stagStartNanos == 0) stagStartNanos = now;
+            double elapsed = (now - stagStartNanos) / 1_000_000_000.0;
+            stag.draw(canvas, getWidth(), getHeight(), elapsed);
+            if (titleBeforePause == null && panel.getVisibility() == VISIBLE && isShown()) {
+                handler.postDelayed(fadeTrail, StagInk.FRAME_MS);
             }
         }
 
